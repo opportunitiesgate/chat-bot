@@ -2,11 +2,16 @@ name: Deploy
 
 # Deploys to Vercel production after CI passes for a push to main, using the exact commit CI tested.
 # Vercel's own Git integration must stay disconnected for this project, or every push deploys twice.
+#
+# It can also be run by hand (Actions → Deploy → Run workflow, on main) to rebuild the current main,
+# for example after changing environment variables in Vercel: Vercel's own "Redeploy" button can't
+# rebuild these prebuilt deployments, and GitHub only re-runs workflow runs younger than 30 days.
 on:
   workflow_run:
     workflows: [CI]
     types: [completed]
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,7 +22,10 @@ concurrency:
 
 jobs:
   production:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    # A manual run deploys main only; an automatic one, the commit of a successful CI run for a push.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment:
@@ -41,7 +49,7 @@ jobs:
 
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
 
       - uses: pnpm/action-setup@v6

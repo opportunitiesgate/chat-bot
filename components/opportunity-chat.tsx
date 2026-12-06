@@ -90,8 +90,10 @@ export function OpportunityChat({
   siteAssistant,
 }: OpportunityChatProps) {
   const t = messagesFor(locale, siteAssistant)
-  // The gateway's voice serves the opportunity assistant only.
-  const voiceEnabled = !siteAssistant
+  // The gateway's voice serves the opportunity assistant only. NEXT_PUBLIC_AI_VOICE_ENABLED=false hides
+  // the microphone where the gateway can't serve voice (e.g. the Appwrite Function: no WebSockets).
+  // Read at build time, so changing it in Vercel needs a new deployment.
+  const voiceEnabled = !siteAssistant && process.env.NEXT_PUBLIC_AI_VOICE_ENABLED !== 'false'
   const name = assistantName || t.assistantName
   const [panelState, setPanelState] = useState<PanelState>('closed')
   const [messages, setMessages] = useState<ChatMessage[]>([])
