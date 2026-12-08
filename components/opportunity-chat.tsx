@@ -99,6 +99,8 @@ export function OpportunityChat({
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState('')
   const [isStreaming, setIsStreaming] = useState(false)
+  // True once the first words of the current answer are on screen (the typing bubble then hides).
+  const [hasStreamText, setHasStreamText] = useState(false)
   const [voiceState, setVoiceState] = useState<VoiceState>('idle')
   const [voiceSeconds, setVoiceSeconds] = useState(0)
   const [queuePosition, setQueuePosition] = useState<number | null>(null)
@@ -161,14 +163,30 @@ export function OpportunityChat({
     setInput('')
     setError(null)
     setIsStreaming(true)
+    setHasStreamText(false)
+    // The answer appears in this message as it is written, then becomes the final message.
+    const liveId = `assistant-live-${Date.now()}`
+    let live = false
     try {
       // `messages` is the conversation before this question (the state update above is not applied yet).
-      const answer = await clientRef.current.sendMessage(opportunityId, trimmed, toHistory(messages))
-      setMessages((current) => [...current, answer])
+      const answer = await clientRef.current.sendMessageStream(opportunityId, trimmed, toHistory(messages), (textSoFar) => {
+        if (!live) {
+          live = true
+          setHasStreamText(true)
+          const draft: ChatMessage = { id: liveId, role: 'assistant', content: textSoFar, createdAt: new Date().toISOString(), source: 'text' }
+          setMessages((current) => [...current, draft])
+        } else {
+          setMessages((current) => current.map((m) => (m.id === liveId ? { ...m, content: textSoFar } : m)))
+        }
+      })
+      // The final message has the cleaned text (links filled in), sources and suggestions.
+      setMessages((current) => (live ? current.map((m) => (m.id === liveId ? answer : m)) : [...current, answer]))
     } catch (caught) {
+      if (live) setMessages((current) => current.filter((m) => m.id !== liveId))
       setError(caught instanceof ChatRequestError ? caught.key : 'generic')
     } finally {
       setIsStreaming(false)
+      setHasStreamText(false)
     }
   }
 
@@ -288,7 +306,7 @@ export function OpportunityChat({
               {messages.map((message) => (
                 <ChatBubble key={message.id} message={message} t={t} onOpenSuggestion={openSuggestion} onSendContact={sendContact} />
               ))}
-              {isStreaming && <StreamingMessage t={t} />}
+              {isStreaming && !hasStreamText && <StreamingMessage t={t} />}
             </div>
             {messages.length <= 1 && !isStreaming && <SuggestedQuestions t={t} onSelect={(question) => void sendMessage(question)} />}
             {error && <ErrorMessage t={t} message={t.errors[error]} onRetry={() => setError(null)} />}
