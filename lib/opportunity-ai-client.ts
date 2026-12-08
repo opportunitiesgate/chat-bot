@@ -1,5 +1,6 @@
 import type { ErrorKey, Locale } from '@/lib/i18n'
 import { type HistoryEntry, OPENING_MESSAGE_ID } from '@/lib/chat-history'
+import { createSseParser } from '@/lib/sse'
 import { VoiceConversation, type VoiceHandlers } from '@/lib/voice-conversation'
 
 export type SourceKind = 'page' | 'organization' | 'web' | 'site'
@@ -63,6 +64,15 @@ export interface ChatMessage {
 
 export interface OpportunityAiClient {
   sendMessage(opportunityId: string, message: string, history?: HistoryEntry[]): Promise<ChatMessage>
+  /** Like sendMessage, but `onText` gets the answer so far each time a piece arrives. Falls back to
+   * sendMessage when streaming isn't available (site assistants, an AI server without streaming,
+   * or a failure before any text arrived). */
+  sendMessageStream(
+    opportunityId: string,
+    message: string,
+    history: HistoryEntry[],
+    onText: (textSoFar: string) => void,
+  ): Promise<ChatMessage>
   createVoiceConversation(opportunityId: string, handlers: VoiceHandlers): VoiceConversation
   sendContactMessage(opportunityId: string, contact: ContactMessage): Promise<void>
 }
@@ -82,7 +92,7 @@ export function createOpportunityAiClient(
   chatPath?: string,
 ): OpportunityAiClient {
   const authHeaders: Record<string, string> = embedToken ? { 'X-Embed-Token': embedToken } : {}
-  return {
+  const client: OpportunityAiClient = {
     async sendMessage(opportunityId, message, history = []) {
       let response: Response
       try {
@@ -101,6 +111,29 @@ export function createOpportunityAiClient(
       }
       if (!isChatMessage(data)) throw new ChatRequestError('generic')
       return { ...data, source: 'text' }
+    },
+    async sendMessageStream(opportunityId, message, history, onText) {
+      // Only the opportunity assistant streams so far, and it can be switched off per deployment.
+      if (chatPath || process.env.NEXT_PUBLIC_AI_STREAMING === 'false') {
+        return client.sendMessage(opportunityId, message, history)
+      }
+      let response: Response
+      try {
+        response = await fetch(`/api/opportunities/${encodeURIComponent(opportunityId)}/chat/stream`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          body: JSON.stringify({ message, language, history }),
+        })
+      } catch {
+        return client.sendMessage(opportunityId, message, history)
+      }
+      const isStream = response.ok && response.body && (response.headers.get('Content-Type') ?? '').startsWith('text/event-stream')
+      if (!isStream) {
+        // 404: the AI server has no streaming route yet. Anything else is a real error.
+        if (response.status === 404) return client.sendMessage(opportunityId, message, history)
+        throw new ChatRequestError(response.status === 429 ? 'rateLimited' : response.status === 401 ? 'sessionExpired' : 'generic')
+      }
+      return readAnswerStream(response.body!, onText, () => client.sendMessage(opportunityId, message, history))
     },
     createVoiceConversation: (opportunityId, handlers) =>
       new VoiceConversation(socketUrl, opportunityId, handlers, authHeaders, language),
@@ -133,6 +166,56 @@ export function createOpportunityAiClient(
       )
     },
   }
+  return client
+}
+
+/** Reads the chat stream (see app/api/opportunities/[opportunityId]/chat/stream/route.ts) into the
+ * final message. Before any text arrived, a broken stream retries without streaming (`fallback`). */
+async function readAnswerStream(
+  body: ReadableStream<Uint8Array>,
+  onText: (textSoFar: string) => void,
+  fallback: () => Promise<ChatMessage>,
+): Promise<ChatMessage> {
+  const reader = body.getReader()
+  const decoder = new TextDecoder()
+  let text = ''
+  let final: ChatMessage | null = null
+  let failed = false
+  const parser = createSseParser(({ event, data }) => {
+    if (final || failed) return
+    let payload: unknown = null
+    try {
+      payload = JSON.parse(data)
+    } catch {
+      return
+    }
+    if (event === 'text' && typeof (payload as { text?: unknown })?.text === 'string') {
+      text += (payload as { text: string }).text
+      onText(text)
+    } else if (event === 'done' && isChatMessage(payload)) {
+      final = { ...payload, source: 'text' }
+    } else if (event === 'error') {
+      failed = true
+    }
+  })
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      parser.push(decoder.decode(value, { stream: true }))
+      if (final || failed) break
+    }
+    parser.push(decoder.decode())
+    parser.flush()
+  } catch {
+    failed = !final
+  } finally {
+    void reader.cancel().catch(() => undefined)
+  }
+  if (final) return final
+  if (!text) return fallback()
+  // Part of the answer was shown, then the stream broke: report it rather than show half an answer.
+  throw new ChatRequestError('generic')
 }
 
 function isChatMessage(value: unknown): value is ChatMessage {
