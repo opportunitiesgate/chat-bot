@@ -29,8 +29,10 @@ export interface HostBridge {
   stop(): void
 }
 
-// The page answers get-targets at once; past this the question goes on without actions.
-const TARGETS_TIMEOUT_MS = 800
+// A page with the bridge answers get-targets at once; past this the question goes on without
+// actions. A page that doesn't answer (an older site without the bridge) isn't asked again for the
+// rest of the session, so at most one question waits.
+const TARGETS_TIMEOUT_MS = 300
 // Steps wait up to 5 s each for their targets; a long plan can take a while.
 const RUN_TIMEOUT_MS = 120_000
 
@@ -38,6 +40,9 @@ let counter = 0
 const requestId = () => `w${Date.now().toString(36)}${(counter++).toString(36)}`
 
 export function createHostBridge(allowedOrigins: string[]): HostBridge {
+  // null: not asked yet; false: the host never answered, so it has no bridge.
+  let hostAnswers: boolean | null = null
+
   function request(message: Record<string, unknown>, replyType: string, timeoutMs: number): Promise<unknown> {
     const origin = parentOrigin(allowedOrigins)
     if (!origin) return Promise.resolve(null)
@@ -61,10 +66,14 @@ export function createHostBridge(allowedOrigins: string[]): HostBridge {
 
   return {
     async getTargets() {
+      if (hostAnswers === false) return null
       const reply = (await request({ type: 'assistant:get-targets' }, 'assistant:targets', TARGETS_TIMEOUT_MS)) as Record<
         string,
         unknown
       > | null
+      // Only a reply proves the host has the bridge; a later timeout (a slow moment) doesn't undo that.
+      if (reply) hostAnswers = true
+      else if (hostAnswers === null) hostAnswers = false
       if (!reply || reply.available !== true) return null
       const page = parsePageContext({ ...(reply.page as object), targets: reply.targets })
       return page && page.targets.length > 0 ? page : null
