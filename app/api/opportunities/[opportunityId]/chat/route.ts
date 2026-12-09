@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { parseHistory } from '@/lib/chat-history'
+import { parsePageContext } from '@/lib/website-actions'
 import { embedClaimsFromRequest } from '@/lib/embed-token'
 import { gatewayErrorMessage, isRagChatResponse, toAssistantMessage } from '@/lib/rag-response'
 
@@ -23,6 +24,8 @@ export async function POST(
   const language = typeof body?.language === 'string' && /^[a-z]{2,3}$/.test(body.language) ? body.language : null
   // The recent conversation, so the RAG server (which keeps no history) understands follow-ups.
   const history = parseHistory(body?.history)
+  // The host page's targets, for website actions; malformed ones are dropped, not refused.
+  const page = parsePageContext(body?.page)
 
   if (!message) return NextResponse.json({ error: 'Message is required.' }, { status: 400 })
 
@@ -40,7 +43,7 @@ export async function POST(
         ...(language ? { 'Accept-Language': language } : {}),
       },
       // userId comes from the signed embed token: it binds drafted messages to the team to this viewer.
-      body: JSON.stringify({ opportunityId, userId: claims.userId, message, history }),
+      body: JSON.stringify({ opportunityId, userId: claims.userId, message, history, ...(page ? { page } : {}) }),
       signal: AbortSignal.timeout(AI_TIMEOUT_MS),
       cache: 'no-store',
     })

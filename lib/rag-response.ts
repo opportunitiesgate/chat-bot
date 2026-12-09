@@ -1,5 +1,6 @@
 import type { ChatMessage } from '@/lib/opportunity-ai-client'
 import { type RagSource, toContactActions, toSourceReferences, toSuggestions } from '@/lib/rag-sources'
+import { toWebsiteActions } from '@/lib/website-actions'
 
 // Response of the rag-getway chat routes (POST /v1/<assistant>/chat), shared by the API routes.
 export interface RagChatResponse {
@@ -25,6 +26,7 @@ export function toAssistantMessage(data: RagChatResponse): ChatMessage {
     sources: toSourceReferences(data.sources),
     suggestions: toSuggestions(data.suggestions),
     actions: toContactActions(data.actions),
+    websiteActions: toWebsiteActions(data.actions),
   }
 }
 

@@ -91,6 +91,18 @@ export interface Messages {
     sent: string
     note: string
   }
+  /** Steps on the host page planned by the assistant (lib/website-actions.ts). */
+  websiteAction: {
+    doIt: string
+    cancel: string
+    cancelled: string
+    note: string
+    running: string
+    stop: string
+    done: string
+    ops: Record<'navigate' | 'click' | 'fill' | 'clear' | 'select' | 'check' | 'open' | 'close' | 'next' | 'previous' | 'go' | 'highlight' | 'focus' | 'wait', string>
+    failures: Record<'expired' | 'confirm' | 'busy' | 'stopped' | 'notFound' | 'unavailable' | 'noPage' | 'generic', string>
+  }
   errors: Record<ErrorKey, string>
 }
 
@@ -153,6 +165,41 @@ const en: Messages = {
     cancelled: 'Not sent.',
     sent: 'Your message was sent to the OpportunitiesGate team. They will reply to your email address.',
     note: 'Sent from your account with your name and email. Nothing is sent until you press Send.',
+  },
+  websiteAction: {
+    doIt: 'Do it',
+    cancel: 'Cancel',
+    cancelled: 'Not done.',
+    note: 'Nothing happens on the page until you press Do it.',
+    running: 'Working on the page…',
+    stop: 'Stop',
+    done: 'Done.',
+    ops: {
+      navigate: 'Open the page',
+      click: 'Click',
+      fill: 'Fill in',
+      clear: 'Clear',
+      select: 'Choose',
+      check: 'Tick',
+      open: 'Open',
+      close: 'Close',
+      next: 'Next page of',
+      previous: 'Previous page of',
+      go: 'Go to page',
+      highlight: 'Show',
+      focus: 'Go to',
+      wait: 'Wait for',
+    },
+    failures: {
+      expired: 'This action has expired. Ask me again.',
+      confirm: 'This needs your confirmation first.',
+      busy: 'Another action is still running on the page.',
+      stopped: 'Stopped.',
+      notFound: 'I couldn’t find that on the page.',
+      unavailable: 'Actions on the page aren’t available right now.',
+      noPage: 'The page didn’t respond.',
+      generic: 'That didn’t work on the page.',
+    },
   },
   errors: {
     generic: 'I couldn’t retrieve an answer right now.',
@@ -242,6 +289,41 @@ const fr: Messages = {
     sent: 'Votre message a été envoyé à l’équipe OpportunitiesGate. Elle vous répondra à votre adresse e-mail.',
     note: 'Envoyé depuis votre compte avec votre nom et votre e-mail. Rien n’est envoyé avant que vous appuyiez sur Envoyer.',
   },
+  websiteAction: {
+    doIt: 'Faire',
+    cancel: 'Annuler',
+    cancelled: 'Non effectué.',
+    note: 'Rien ne se passe sur la page avant que vous appuyiez sur Faire.',
+    running: 'Action en cours sur la page…',
+    stop: 'Arrêter',
+    done: 'C’est fait.',
+    ops: {
+      navigate: 'Ouvrir la page',
+      click: 'Cliquer sur',
+      fill: 'Remplir',
+      clear: 'Vider',
+      select: 'Choisir',
+      check: 'Cocher',
+      open: 'Ouvrir',
+      close: 'Fermer',
+      next: 'Page suivante de',
+      previous: 'Page précédente de',
+      go: 'Aller à la page',
+      highlight: 'Montrer',
+      focus: 'Aller à',
+      wait: 'Attendre',
+    },
+    failures: {
+      expired: 'Cette action a expiré. Redemandez-moi.',
+      confirm: 'Cette action doit d’abord être confirmée.',
+      busy: 'Une autre action est encore en cours sur la page.',
+      stopped: 'Arrêté.',
+      notFound: 'Je n’ai pas trouvé cet élément sur la page.',
+      unavailable: 'Les actions sur la page ne sont pas disponibles pour le moment.',
+      noPage: 'La page n’a pas répondu.',
+      generic: 'Cela n’a pas fonctionné sur la page.',
+    },
+  },
   errors: {
     generic: 'Je n’ai pas pu obtenir de réponse pour le moment.',
     rateLimited: 'Trop de questions en peu de temps. Patientez un instant puis réessayez.',
@@ -327,6 +409,41 @@ const ar: Messages = {
     cancelled: 'لم تُرسل.',
     sent: 'أُرسلت رسالتك إلى فريق OpportunitiesGate. سيرد الفريق على بريدك الإلكتروني.',
     note: 'تُرسل من حسابك باسمك وبريدك الإلكتروني. لن يُرسل شيء قبل أن تضغط على إرسال.',
+  },
+  websiteAction: {
+    doIt: 'تنفيذ',
+    cancel: 'إلغاء',
+    cancelled: 'لم يتم التنفيذ.',
+    note: 'لن يحدث شيء على الصفحة قبل أن تضغط على تنفيذ.',
+    running: 'جارٍ التنفيذ على الصفحة…',
+    stop: 'إيقاف',
+    done: 'تم.',
+    ops: {
+      navigate: 'فتح الصفحة',
+      click: 'الضغط على',
+      fill: 'ملء',
+      clear: 'مسح',
+      select: 'اختيار',
+      check: 'تحديد',
+      open: 'فتح',
+      close: 'إغلاق',
+      next: 'الصفحة التالية من',
+      previous: 'الصفحة السابقة من',
+      go: 'الانتقال إلى الصفحة',
+      highlight: 'إظهار',
+      focus: 'الانتقال إلى',
+      wait: 'انتظار',
+    },
+    failures: {
+      expired: 'انتهت صلاحية هذا الإجراء. اطلب مني مرة أخرى.',
+      confirm: 'يحتاج هذا الإجراء إلى تأكيدك أولاً.',
+      busy: 'هناك إجراء آخر قيد التنفيذ على الصفحة.',
+      stopped: 'تم الإيقاف.',
+      notFound: 'لم أجد ذلك على الصفحة.',
+      unavailable: 'الإجراءات على الصفحة غير متاحة حالياً.',
+      noPage: 'لم تستجب الصفحة.',
+      generic: 'لم ينجح ذلك على الصفحة.',
+    },
   },
   errors: {
     generic: 'تعذر الحصول على إجابة الآن.',

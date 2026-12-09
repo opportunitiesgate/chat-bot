@@ -1,15 +1,16 @@
 'use client'
 
-import { type CSSProperties, useCallback, useEffect, useState } from 'react'
+import { type CSSProperties, useCallback, useEffect, useMemo, useState } from 'react'
 import { type LauncherSize, OpportunityChat, type PanelState } from '@/components/opportunity-chat'
 import type { Locale } from '@/lib/i18n'
-import { isAllowedOrigin } from '@/lib/embed-origins'
+import { createHostBridge, postToHost } from '@/lib/host-bridge'
 import type { OpportunitySuggestion } from '@/lib/opportunity-ai-client'
 import type { SiteAssistant } from '@/lib/embed-token'
 
 // Messages to the host page (opportunitiesgate-front, .../[slug]/_components/opportunity-assistant.tsx),
 // which sizes the iframe to the widget and opens suggested opportunities (a link inside the iframe
-// would only navigate the iframe). Sent only to the framing origin, and only if it is allowed.
+// would only navigate the iframe). Sent only to the framing origin, and only if it is allowed
+// (lib/host-bridge.ts, which also carries website actions).
 // `size` (closed / minimized only) is the room the widget needs, padding included.
 export type EmbedMessage =
   | { type: 'opportunity-assistant:state'; state: PanelState; size?: LauncherSize }
@@ -18,19 +19,6 @@ export type EmbedMessage =
 
 /** The widget's padding inside the iframe (p-3 on each side). */
 const FRAME_PADDING = 24
-
-function parentOrigin(allowedOrigins: string[]): string | null {
-  if (window.parent === window) return null
-  const framing = window.location.ancestorOrigins?.[0] ?? (document.referrer ? new URL(document.referrer).origin : null)
-  return framing && isAllowedOrigin(framing, allowedOrigins) ? framing : null
-}
-
-/** Returns false when there is no allowed host to send to. */
-function postToHost(message: EmbedMessage, allowedOrigins: string[]): boolean {
-  const origin = parentOrigin(allowedOrigins)
-  if (origin) window.parent.postMessage(message, origin)
-  return origin !== null
-}
 
 interface EmbeddedAssistantProps {
   opportunityId: string
@@ -48,6 +36,8 @@ interface EmbeddedAssistantProps {
 export function EmbeddedAssistant({ allowedOrigins, ...chat }: EmbeddedAssistantProps) {
   const [state, setState] = useState<PanelState>('closed')
   const [launcher, setLauncher] = useState<LauncherSize | null>(null)
+  // Website actions: the host page lists its targets and runs signed actions (lib/host-bridge.ts).
+  const hostBridge = useMemo(() => createHostBridge(allowedOrigins), [allowedOrigins])
 
   useEffect(() => {
     const size =
@@ -77,6 +67,7 @@ export function EmbeddedAssistant({ allowedOrigins, ...chat }: EmbeddedAssistant
         onPanelStateChange={setState}
         onLauncherResize={onLauncherResize}
         onOpenSuggestion={onOpenSuggestion}
+        hostBridge={hostBridge}
       />
     </div>
   )

@@ -2,6 +2,7 @@ import type { ErrorKey, Locale } from '@/lib/i18n'
 import { type HistoryEntry, OPENING_MESSAGE_ID } from '@/lib/chat-history'
 import { createSseParser } from '@/lib/sse'
 import { VoiceConversation, type VoiceHandlers } from '@/lib/voice-conversation'
+import type { PageContext, WebsiteAction } from '@/lib/website-actions'
 
 export type SourceKind = 'page' | 'organization' | 'web' | 'site'
 
@@ -60,10 +61,15 @@ export interface ChatMessage {
   sources?: SourceReference[]
   suggestions?: OpportunitySuggestion[]
   actions?: ContactAction[]
+  /** Steps on the host page, signed by the AI server (lib/website-actions.ts). */
+  websiteActions?: WebsiteAction[]
+  /** Browser only: the labels of the page's targets when the question was asked, for showing steps. */
+  targetLabels?: Record<string, string>
 }
 
 export interface OpportunityAiClient {
-  sendMessage(opportunityId: string, message: string, history?: HistoryEntry[]): Promise<ChatMessage>
+  /** `page`: the host page and its targets, so the assistant can act on it when asked to. */
+  sendMessage(opportunityId: string, message: string, history?: HistoryEntry[], page?: PageContext | null): Promise<ChatMessage>
   /** Like sendMessage, but `onText` gets the answer so far each time a piece arrives. Falls back to
    * sendMessage when streaming isn't available (site assistants, an AI server without streaming,
    * or a failure before any text arrived). */
@@ -72,6 +78,7 @@ export interface OpportunityAiClient {
     message: string,
     history: HistoryEntry[],
     onText: (textSoFar: string) => void,
+    page?: PageContext | null,
   ): Promise<ChatMessage>
   createVoiceConversation(opportunityId: string, handlers: VoiceHandlers): VoiceConversation
   sendContactMessage(opportunityId: string, contact: ContactMessage): Promise<void>
@@ -93,14 +100,14 @@ export function createOpportunityAiClient(
 ): OpportunityAiClient {
   const authHeaders: Record<string, string> = embedToken ? { 'X-Embed-Token': embedToken } : {}
   const client: OpportunityAiClient = {
-    async sendMessage(opportunityId, message, history = []) {
+    async sendMessage(opportunityId, message, history = [], page = null) {
       let response: Response
       try {
         response = await fetch(chatPath ?? `/api/opportunities/${encodeURIComponent(opportunityId)}/chat`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...authHeaders },
           // The interface language: the answer uses it only when the question's language is unclear.
-          body: JSON.stringify({ message, language, history }),
+          body: JSON.stringify({ message, language, history, ...(page ? { page } : {}) }),
         })
       } catch {
         throw new ChatRequestError('unreachable')
@@ -112,28 +119,28 @@ export function createOpportunityAiClient(
       if (!isChatMessage(data)) throw new ChatRequestError('generic')
       return { ...data, source: 'text' }
     },
-    async sendMessageStream(opportunityId, message, history, onText) {
+    async sendMessageStream(opportunityId, message, history, onText, page = null) {
       // Only the opportunity assistant streams so far, and it can be switched off per deployment.
       if (chatPath || process.env.NEXT_PUBLIC_AI_STREAMING === 'false') {
-        return client.sendMessage(opportunityId, message, history)
+        return client.sendMessage(opportunityId, message, history, page)
       }
       let response: Response
       try {
         response = await fetch(`/api/opportunities/${encodeURIComponent(opportunityId)}/chat/stream`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...authHeaders },
-          body: JSON.stringify({ message, language, history }),
+          body: JSON.stringify({ message, language, history, ...(page ? { page } : {}) }),
         })
       } catch {
-        return client.sendMessage(opportunityId, message, history)
+        return client.sendMessage(opportunityId, message, history, page)
       }
       const isStream = response.ok && response.body && (response.headers.get('Content-Type') ?? '').startsWith('text/event-stream')
       if (!isStream) {
         // 404: the AI server has no streaming route yet. Anything else is a real error.
-        if (response.status === 404) return client.sendMessage(opportunityId, message, history)
+        if (response.status === 404) return client.sendMessage(opportunityId, message, history, page)
         throw new ChatRequestError(response.status === 429 ? 'rateLimited' : response.status === 401 ? 'sessionExpired' : 'generic')
       }
-      return readAnswerStream(response.body!, onText, () => client.sendMessage(opportunityId, message, history))
+      return readAnswerStream(response.body!, onText, () => client.sendMessage(opportunityId, message, history, page))
     },
     createVoiceConversation: (opportunityId, handlers) =>
       new VoiceConversation(socketUrl, opportunityId, handlers, authHeaders, language),
