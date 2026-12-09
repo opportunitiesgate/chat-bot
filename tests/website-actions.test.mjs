@@ -80,6 +80,7 @@ test('readActionResult and failureKey turn the page reply into a message', () =>
 
   assert.equal(failureKey(null), 'noPage')
   assert.equal(failureKey({ ok: false, error: 'expired', results: [] }), 'expired')
+  assert.equal(failureKey({ ok: false, error: 'used', results: [] }), 'used')
   assert.equal(failureKey({ ok: false, error: 'needs-confirmation', results: [] }), 'confirm')
   assert.equal(failureKey({ ok: false, error: 'busy', results: [] }), 'busy')
   assert.equal(failureKey({ ok: false, error: 'bad-signature', results: [] }), 'generic')

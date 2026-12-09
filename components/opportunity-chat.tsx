@@ -42,6 +42,7 @@ import {
 } from '@/lib/opportunity-ai-client'
 import type { VoiceConversation, VoicePhase } from '@/lib/voice-conversation'
 import type { HostBridge } from '@/lib/host-bridge'
+import { track } from '@vercel/analytics'
 import { type ActionResult, failureKey, type WebsiteAction, type WebsiteActionStep } from '@/lib/website-actions'
 
 export interface OpportunityChatProps {
@@ -598,11 +599,13 @@ function WebsiteActionCard({
       started.current = true
       setStatus('running')
       const result: ActionResult | null = hostBridge ? await hostBridge.run(action.token, confirmed) : null
+      const outcome = result?.ok ? 'done' : stopping.current ? 'stopped' : failureKey(result)
+      countOutcome(action, outcome)
       if (result?.ok) {
         setStatus('done')
       } else {
         setStatus('failed')
-        setFailure(t.websiteAction.failures[stopping.current ? 'stopped' : failureKey(result)])
+        setFailure(t.websiteAction.failures[outcome as Exclude<typeof outcome, 'done'>])
       }
     },
     [action.token, hostBridge, t],
@@ -633,7 +636,14 @@ function WebsiteActionCard({
         <>
           <p className="text-[11px] text-(--assistant-muted)">{t.websiteAction.note}</p>
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setStatus('cancelled')} className={`rounded-lg px-3 py-1.5 text-xs font-medium text-(--assistant-primary) transition hover:bg-white ${FOCUS_RING}`}>
+            <button
+              type="button"
+              onClick={() => {
+                countOutcome(action, 'cancelled')
+                setStatus('cancelled')
+              }}
+              className={`rounded-lg px-3 py-1.5 text-xs font-medium text-(--assistant-primary) transition hover:bg-white ${FOCUS_RING}`}
+            >
               {t.websiteAction.cancel}
             </button>
             <button type="button" onClick={() => void run(true)} className={`flex items-center gap-1.5 rounded-lg bg-(--assistant-accent) px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-(--assistant-accent-hover) ${FOCUS_RING}`}>
@@ -657,6 +667,15 @@ function WebsiteActionCard({
       {status === 'cancelled' && <p className="text-xs text-(--assistant-muted)">{t.websiteAction.cancelled}</p>}
     </div>
   )
+}
+
+/**
+ * One analytics event per action outcome (Vercel Analytics custom events): how many actions are
+ * done, cancelled, stopped or refused and why, with their confirmation level and step count. Never
+ * the visitor's words, the steps' values or targets.
+ */
+function countOutcome(action: WebsiteAction, outcome: string) {
+  track('website_action', { outcome, confirm: action.confirm, steps: action.steps.length })
 }
 
 /** A target the current page didn't name (e.g. on a page the action opens): "contact.name" → "name". */

@@ -4,8 +4,9 @@
 // state and size, suggested opportunities to open, and website actions (src/lib/assistant-actions/
 // bridge.ts there). Sent only to the framing origin, and only if it is allowed; replies are read
 // only from the parent window and that origin.
-import { isAllowedOrigin } from '@/lib/embed-origins'
-import { type ActionResult, type PageContext, parsePageContext, readActionResult } from '@/lib/website-actions'
+// Relative imports (not "@/"), so node --test can load this module (tests/host-bridge.test.mjs).
+import { isAllowedOrigin } from './embed-origins.ts'
+import { type ActionResult, type PageContext, parsePageContext, readActionResult } from './website-actions.ts'
 
 /** The framing page's origin, or null when not framed or not allowed. */
 export function parentOrigin(allowedOrigins: string[]): string | null {
