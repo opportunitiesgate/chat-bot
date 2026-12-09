@@ -101,7 +101,7 @@ export interface Messages {
     stop: string
     done: string
     ops: Record<'navigate' | 'click' | 'fill' | 'clear' | 'select' | 'check' | 'open' | 'close' | 'next' | 'previous' | 'go' | 'highlight' | 'focus' | 'wait', string>
-    failures: Record<'expired' | 'confirm' | 'busy' | 'stopped' | 'notFound' | 'unavailable' | 'noPage' | 'generic', string>
+    failures: Record<'expired' | 'used' | 'confirm' | 'busy' | 'stopped' | 'notFound' | 'unavailable' | 'noPage' | 'generic', string>
   }
   errors: Record<ErrorKey, string>
 }
@@ -192,6 +192,7 @@ const en: Messages = {
     },
     failures: {
       expired: 'This action has expired. Ask me again.',
+      used: 'This action was already done. Ask me again to do it once more.',
       confirm: 'This needs your confirmation first.',
       busy: 'Another action is still running on the page.',
       stopped: 'Stopped.',
@@ -315,6 +316,7 @@ const fr: Messages = {
     },
     failures: {
       expired: 'Cette action a expiré. Redemandez-moi.',
+      used: 'Cette action a déjà été effectuée. Redemandez-moi pour la refaire.',
       confirm: 'Cette action doit d’abord être confirmée.',
       busy: 'Une autre action est encore en cours sur la page.',
       stopped: 'Arrêté.',
@@ -436,6 +438,7 @@ const ar: Messages = {
     },
     failures: {
       expired: 'انتهت صلاحية هذا الإجراء. اطلب مني مرة أخرى.',
+      used: 'تم تنفيذ هذا الإجراء من قبل. اطلب مني مرة أخرى لإعادته.',
       confirm: 'يحتاج هذا الإجراء إلى تأكيدك أولاً.',
       busy: 'هناك إجراء آخر قيد التنفيذ على الصفحة.',
       stopped: 'تم الإيقاف.',

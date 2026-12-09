@@ -152,11 +152,12 @@ export function readActionResult(value: unknown): ActionResult | null {
 }
 
 /** Why an action didn't run or stopped: a key of the widget's `websiteAction.failures` texts. */
-export type FailureKey = 'expired' | 'confirm' | 'busy' | 'stopped' | 'notFound' | 'unavailable' | 'noPage' | 'generic'
+export type FailureKey = 'expired' | 'used' | 'confirm' | 'busy' | 'stopped' | 'notFound' | 'unavailable' | 'noPage' | 'generic'
 
 export function failureKey(result: ActionResult | null): FailureKey {
   if (!result) return 'noPage'
   if (result.error === 'expired') return 'expired'
+  if (result.error === 'used') return 'used'
   if (result.error === 'needs-confirmation') return 'confirm'
   if (result.error === 'busy') return 'busy'
   if (result.error === 'unavailable') return 'unavailable'
