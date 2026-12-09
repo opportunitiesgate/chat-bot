@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { parseHistory } from '@/lib/chat-history'
+import { parsePageContext } from '@/lib/website-actions'
 import { siteClaimsFromRequest } from '@/lib/embed-token'
 import { gatewayErrorMessage, isRagChatResponse, toAssistantMessage } from '@/lib/rag-response'
 
@@ -9,13 +10,16 @@ const AI_TIMEOUT_MS = 180_000
 
 export async function POST(request: Request, { params }: { params: Promise<{ assistant: string }> }) {
   const { assistant } = await params
-  if (!siteClaimsFromRequest(request, assistant)) {
+  const claims = siteClaimsFromRequest(request, assistant)
+  if (!claims) {
     return NextResponse.json({ error: 'This assistant session has expired. Please reload the page.' }, { status: 401 })
   }
   const body = await request.json().catch(() => null)
   const message = typeof body?.message === 'string' ? body.message.trim() : ''
   const language = typeof body?.language === 'string' && /^[a-z]{2,3}$/.test(body.language) ? body.language : null
   const history = parseHistory(body?.history)
+  // The host page's targets, for website actions; malformed ones are dropped, not refused.
+  const page = parsePageContext(body?.page)
   if (!message) return NextResponse.json({ error: 'Message is required.' }, { status: 400 })
 
   const apiUrl = process.env.AI_CHAT_URL ?? 'https://ai-chat.opportunitiesgate.net'
@@ -31,7 +35,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ ass
         'X-API-Key': apiKey,
         ...(language ? { 'Accept-Language': language } : {}),
       },
-      body: JSON.stringify({ message, history }),
+      // The signed-in viewer binds website actions to them; a guest's are signed for "guest".
+      body: JSON.stringify({
+        message,
+        history,
+        ...(claims.userId !== 'guest' ? { userId: claims.userId } : {}),
+        ...(page ? { page } : {}),
+      }),
       signal: AbortSignal.timeout(AI_TIMEOUT_MS),
       cache: 'no-store',
     })

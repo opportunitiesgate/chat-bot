@@ -41,6 +41,8 @@ import {
   type SourceReference,
 } from '@/lib/opportunity-ai-client'
 import type { VoiceConversation, VoicePhase } from '@/lib/voice-conversation'
+import type { HostBridge } from '@/lib/host-bridge'
+import { type ActionResult, failureKey, type WebsiteAction, type WebsiteActionStep } from '@/lib/website-actions'
 
 export interface OpportunityChatProps {
   opportunityId: string
@@ -65,6 +67,8 @@ export interface OpportunityChatProps {
   themeStyle?: CSSProperties
   /** A site-wide assistant (e.g. site) instead of the opportunity one: its own texts and chat route, no voice. */
   siteAssistant?: SiteAssistant
+  /** The host page, for website actions: lists its targets and runs signed actions (embedded only). */
+  hostBridge?: HostBridge
 }
 
 type VoiceState = 'idle' | Exclude<VoicePhase, 'ended'>
@@ -88,6 +92,7 @@ export function OpportunityChat({
   logoUrl,
   themeStyle,
   siteAssistant,
+  hostBridge,
 }: OpportunityChatProps) {
   const t = messagesFor(locale, siteAssistant)
   // The gateway's voice serves the opportunity assistant only. NEXT_PUBLIC_AI_VOICE_ENABLED=false hides
@@ -168,6 +173,9 @@ export function OpportunityChat({
     const liveId = `assistant-live-${Date.now()}`
     let live = false
     try {
+      // The host page's targets, so the assistant can act on the page when asked to (null: no host,
+      // or it didn't answer in time; the question then goes on without them).
+      const page = hostBridge ? await hostBridge.getTargets() : null
       // `messages` is the conversation before this question (the state update above is not applied yet).
       const answer = await clientRef.current.sendMessageStream(opportunityId, trimmed, toHistory(messages), (textSoFar) => {
         if (!live) {
@@ -178,7 +186,11 @@ export function OpportunityChat({
         } else {
           setMessages((current) => current.map((m) => (m.id === liveId ? { ...m, content: textSoFar } : m)))
         }
-      })
+      }, page)
+      // The card shows each step with the target's label, as the page named it when asked.
+      if (answer.websiteActions?.length && page) {
+        answer.targetLabels = Object.fromEntries(page.targets.map((target) => [target.id, target.label]))
+      }
       // The final message has the cleaned text (links filled in), sources and suggestions.
       setMessages((current) => (live ? current.map((m) => (m.id === liveId ? answer : m)) : [...current, answer]))
     } catch (caught) {
@@ -304,7 +316,7 @@ export function OpportunityChat({
             <OpportunityContext t={t} name={opportunityName || t.thisOpportunity} />
             <div className="space-y-5">
               {messages.map((message) => (
-                <ChatBubble key={message.id} message={message} t={t} onOpenSuggestion={openSuggestion} onSendContact={sendContact} />
+                <ChatBubble key={message.id} message={message} t={t} onOpenSuggestion={openSuggestion} onSendContact={sendContact} hostBridge={hostBridge} />
               ))}
               {isStreaming && !hasStreamText && <StreamingMessage t={t} />}
             </div>
@@ -429,11 +441,13 @@ function ChatBubble({
   t,
   onOpenSuggestion,
   onSendContact,
+  hostBridge,
 }: {
   message: ChatMessage
   t: Messages
   onOpenSuggestion: (suggestion: OpportunitySuggestion) => void
   onSendContact: (action: ContactAction, draft: { subject: string; message: string }) => Promise<boolean>
+  hostBridge?: HostBridge
 }) {
   const isAssistant = message.role === 'assistant'
   return (
@@ -448,6 +462,9 @@ function ChatBubble({
           <SuggestionCards t={t} suggestions={message.suggestions} onOpen={onOpenSuggestion} />
         )}
         {message.actions?.map((action) => <ContactActionCard key={action.id} t={t} action={action} onSend={onSendContact} />)}
+        {message.websiteActions?.map((action) => (
+          <WebsiteActionCard key={action.id} t={t} action={action} labels={message.targetLabels ?? {}} hostBridge={hostBridge} />
+        ))}
       </div>
     </div>
   )
@@ -552,6 +569,110 @@ function ContactActionCard({
       )}
     </div>
   )
+}
+
+// Steps on the host page, planned and signed by the AI server. Safe ones run as soon as the card
+// appears; the others wait for Do it (a button, never a spoken "yes"). The widget only passes the
+// signed token to the page, which checks it and runs the steps inside it.
+function WebsiteActionCard({
+  t,
+  action,
+  labels,
+  hostBridge,
+}: {
+  t: Messages
+  action: WebsiteAction
+  labels: Record<string, string>
+  hostBridge?: HostBridge
+}) {
+  const [status, setStatus] = useState<'confirm' | 'running' | 'done' | 'failed' | 'cancelled'>(
+    action.confirm === 'none' ? 'running' : 'confirm',
+  )
+  const [failure, setFailure] = useState<string | null>(null)
+  const started = useRef(false)
+  const stopping = useRef(false)
+
+  const run = useCallback(
+    async (confirmed: boolean) => {
+      if (started.current) return
+      started.current = true
+      setStatus('running')
+      const result: ActionResult | null = hostBridge ? await hostBridge.run(action.token, confirmed) : null
+      if (result?.ok) {
+        setStatus('done')
+      } else {
+        setStatus('failed')
+        setFailure(t.websiteAction.failures[stopping.current ? 'stopped' : failureKey(result)])
+      }
+    },
+    [action.token, hostBridge, t],
+  )
+
+  // Safe actions run straight away (once, even if React mounts the card twice in development).
+  useEffect(() => {
+    if (action.confirm === 'none') void run(false)
+  }, [action.confirm, run])
+
+  function stop() {
+    stopping.current = true
+    hostBridge?.stop()
+  }
+
+  return (
+    <div className="mt-2 space-y-2 rounded-xl border border-(--assistant-primary)/10 bg-(--assistant-surface)/70 p-2.5">
+      <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-(--assistant-muted)" dir="auto">{action.label}</p>
+      <ol className="space-y-1 text-xs text-(--assistant-text)">
+        {action.steps.map((step, index) => (
+          <li key={index} className="flex gap-1.5" dir="auto">
+            <span className="text-(--assistant-muted)">{index + 1}.</span>
+            <span>{describeStep(t, step, labels)}</span>
+          </li>
+        ))}
+      </ol>
+      {status === 'confirm' && (
+        <>
+          <p className="text-[11px] text-(--assistant-muted)">{t.websiteAction.note}</p>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setStatus('cancelled')} className={`rounded-lg px-3 py-1.5 text-xs font-medium text-(--assistant-primary) transition hover:bg-white ${FOCUS_RING}`}>
+              {t.websiteAction.cancel}
+            </button>
+            <button type="button" onClick={() => void run(true)} className={`flex items-center gap-1.5 rounded-lg bg-(--assistant-accent) px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-(--assistant-accent-hover) ${FOCUS_RING}`}>
+              <Check className="size-3.5" />
+              {t.websiteAction.doIt}
+            </button>
+          </div>
+        </>
+      )}
+      {status === 'running' && (
+        <div className="flex items-center justify-between gap-2">
+          <p className="flex items-center gap-1.5 text-xs text-(--assistant-muted)"><Loader2 className="size-3.5 animate-spin" />{t.websiteAction.running}</p>
+          <button type="button" onClick={stop} className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-(--assistant-primary) transition hover:bg-white ${FOCUS_RING}`}>
+            <Square className="size-3" />
+            {t.websiteAction.stop}
+          </button>
+        </div>
+      )}
+      {status === 'done' && <p className="flex items-center gap-1.5 text-xs font-medium text-(--assistant-primary)"><Check className="size-3.5" />{t.websiteAction.done}</p>}
+      {status === 'failed' && <p className="text-xs text-(--assistant-muted)">{failure}</p>}
+      {status === 'cancelled' && <p className="text-xs text-(--assistant-muted)">{t.websiteAction.cancelled}</p>}
+    </div>
+  )
+}
+
+/** A target the current page didn't name (e.g. on a page the action opens): "contact.name" → "name". */
+function readableId(id: string): string {
+  return (id.split('.').pop() ?? id).replace(/[-_]+/g, ' ')
+}
+
+/** "Choose Country: DE", with the target's label from the page (a readable id when it didn't name it). */
+function describeStep(t: Messages, step: WebsiteActionStep, labels: Record<string, string>): string {
+  const ops = t.websiteAction.ops
+  const verb = step.op in ops ? ops[step.op as keyof typeof ops] : step.op
+  if (step.op === 'navigate') return `${verb}: ${step.page ?? ''}`
+  const target = step.target ? labels[step.target] || readableId(step.target) : ''
+  const value =
+    step.value === undefined ? '' : typeof step.value === 'boolean' ? (step.value ? ' ✓' : ' ✗') : `: “${step.value}”`
+  return `${verb} ${target}${value}`.trim()
 }
 
 // Built from the RAG server's structured suggestions (real titles and slugs), never from the answer text.

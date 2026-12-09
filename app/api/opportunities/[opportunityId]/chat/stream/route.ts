@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { parseHistory } from '@/lib/chat-history'
+import { parsePageContext } from '@/lib/website-actions'
 import { embedClaimsFromRequest } from '@/lib/embed-token'
 import { gatewayErrorMessage, isRagChatResponse, toAssistantMessage } from '@/lib/rag-response'
 import { createSseParser, formatSseEvent } from '@/lib/sse'
@@ -29,6 +30,8 @@ export async function POST(
   const message = typeof body?.message === 'string' ? body.message.trim() : ''
   const language = typeof body?.language === 'string' && /^[a-z]{2,3}$/.test(body.language) ? body.language : null
   const history = parseHistory(body?.history)
+  // The host page's targets, for website actions; malformed ones are dropped, not refused.
+  const page = parsePageContext(body?.page)
 
   if (!message) return NextResponse.json({ error: 'Message is required.' }, { status: 400 })
 
@@ -46,7 +49,7 @@ export async function POST(
         'X-API-Key': apiKey,
         ...(language ? { 'Accept-Language': language } : {}),
       },
-      body: JSON.stringify({ opportunityId, userId: claims.userId, message, history }),
+      body: JSON.stringify({ opportunityId, userId: claims.userId, message, history, ...(page ? { page } : {}) }),
       // Stops the AI server's work too when the viewer closes the chat.
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(AI_TIMEOUT_MS)]),
       cache: 'no-store',
