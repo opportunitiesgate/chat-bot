@@ -59,6 +59,8 @@ export class TalkSession {
   private audioElements: HTMLMediaElement[] = []
   private joinTimer: number | undefined
   private lastPageSent = 0
+  /** The agent said it's ending the conversation (time limit, nobody talking). */
+  private endAnnounced = false
   /** The page as sent to the agent, for the labels of website action steps. */
   page: PageContext | null = null
 
@@ -99,8 +101,8 @@ export class TalkSession {
       this.handlers.onUserSpeaking(speaking)
       if (speaking) void this.sendPage()
     })
-    // The agent left (time limit, failure) or the connection dropped.
-    room.on(RoomEvent.ParticipantDisconnected, () => this.finish())
+    // The agent left: after announcing it (time limit, nobody talking), or not (a restart, a crash).
+    room.on(RoomEvent.ParticipantDisconnected, () => this.finish(this.endAnnounced ? undefined : 'CONNECTION_CLOSED'))
     room.on(RoomEvent.Disconnected, () => this.finish(this.ended ? undefined : 'CONNECTION_CLOSED'))
 
     room.registerTextStreamHandler(TRANSCRIPTION_TOPIC, (reader, participant) => {
@@ -121,6 +123,10 @@ export class TalkSession {
           const message = parseAgentMessage(text)
           if (!message) return
           if (message.type === 'error' && message.detail === 'voice_unavailable') return this.finish('VOICE_UNAVAILABLE')
+          if (message.type === 'end') {
+            this.endAnnounced = true
+            return
+          }
           this.handlers.onMessage(message)
         })
         .catch(() => undefined)
@@ -175,6 +181,9 @@ export class TalkSession {
       throw new TalkUnavailableError('unreachable', false)
     }
     if (response.status === 401) throw new TalkUnavailableError('sessionExpired', false)
+    const code = response.status === 503 ? ((await response.clone().json().catch(() => null)) as { code?: unknown } | null)?.code : null
+    // Every conversation slot is taken: try again later (the Talk button stays).
+    if (code === 'BUSY') throw new TalkUnavailableError('VOICE_BUSY', false)
     if (!response.ok) throw new TalkUnavailableError('VOICE_UNAVAILABLE', response.status === 503)
     const data = (await response.json().catch(() => null)) as { url?: unknown; token?: unknown } | null
     if (typeof data?.url !== 'string' || typeof data?.token !== 'string') throw new TalkUnavailableError('VOICE_UNAVAILABLE', false)

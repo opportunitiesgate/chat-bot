@@ -55,6 +55,8 @@ export const PAGE_TOPIC = 'og.page'
 export type AgentMessage =
   | { type: 'answer'; response: { answer: string; sources?: unknown[]; suggestions?: unknown; actions?: unknown } }
   | { type: 'error'; detail: 'voice_unavailable' | 'unavailable' }
+  /** The agent ends the conversation itself (time limit, nobody talking): its leaving isn't a failure. */
+  | { type: 'end'; reason: 'time_limit' | 'idle' | 'other' }
 
 export function parseAgentMessage(text: string): AgentMessage | null {
   let data: unknown
@@ -65,6 +67,9 @@ export function parseAgentMessage(text: string): AgentMessage | null {
   }
   if (!data || typeof data !== 'object') return null
   const message = data as Record<string, unknown>
+  if (message.type === 'end') {
+    return { type: 'end', reason: message.reason === 'time_limit' || message.reason === 'idle' ? message.reason : 'other' }
+  }
   if (message.type === 'error') {
     return { type: 'error', detail: message.detail === 'voice_unavailable' ? 'voice_unavailable' : 'unavailable' }
   }

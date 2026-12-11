@@ -31,6 +31,8 @@ test('parseAgentMessage: answers, errors, and anything else ignored', () => {
   })
   assert.deepEqual(parseAgentMessage('{"type":"error","detail":"voice_unavailable"}'), { type: 'error', detail: 'voice_unavailable' })
   assert.deepEqual(parseAgentMessage('{"type":"error","detail":"whatever"}'), { type: 'error', detail: 'unavailable' })
+  assert.deepEqual(parseAgentMessage('{"type":"end","reason":"idle"}'), { type: 'end', reason: 'idle' })
+  assert.deepEqual(parseAgentMessage('{"type":"end","reason":"x"}'), { type: 'end', reason: 'other' })
   assert.equal(parseAgentMessage('not json'), null)
   assert.equal(parseAgentMessage('{"type":"answer","answer":"  "}'), null)
   assert.equal(parseAgentMessage('{"type":"answer","answer":"x","sources":"all"}'), null)
