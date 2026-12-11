@@ -80,6 +80,18 @@ export interface Messages {
     skip: string
     end: string
   }
+  /** Talk mode: a hands-free conversation (streaming voice). */
+  talk: {
+    start: string
+    connecting: string
+    listening: string
+    thinking: string
+    speaking: string
+    you: string
+    mute: string
+    unmute: string
+    end: string
+  }
   /** The card for a message to the team drafted by the assistant. */
   contact: {
     subject: string
@@ -155,6 +167,17 @@ const en: Messages = {
     lookingUpOrganization: 'Looking up the organization...',
     skip: 'Skip spoken answer',
     end: 'End voice conversation',
+  },
+  talk: {
+    start: 'Talk with the assistant',
+    connecting: 'Connecting...',
+    listening: 'Listening... just talk.',
+    thinking: 'Thinking...',
+    speaking: 'Speaking... talk to interrupt.',
+    you: 'You',
+    mute: 'Mute microphone',
+    unmute: 'Unmute microphone',
+    end: 'End conversation',
   },
   contact: {
     subject: 'Subject',
@@ -280,6 +303,17 @@ const fr: Messages = {
     skip: 'Passer la réponse orale',
     end: 'Terminer la conversation vocale',
   },
+  talk: {
+    start: 'Parler avec l’assistant',
+    connecting: 'Connexion...',
+    listening: 'Je vous écoute... parlez simplement.',
+    thinking: 'Je réfléchis...',
+    speaking: 'Je parle... parlez pour m’interrompre.',
+    you: 'Vous',
+    mute: 'Couper le micro',
+    unmute: 'Réactiver le micro',
+    end: 'Terminer la conversation',
+  },
   contact: {
     subject: 'Objet',
     message: 'Message',
@@ -401,6 +435,17 @@ const ar: Messages = {
     lookingUpOrganization: 'جارٍ البحث عن الجهة المنظمة...',
     skip: 'تخطي الإجابة الصوتية',
     end: 'إنهاء المحادثة الصوتية',
+  },
+  talk: {
+    start: 'تحدّث مع المساعد',
+    connecting: 'جارٍ الاتصال...',
+    listening: 'أنا أستمع... تحدّث فقط.',
+    thinking: 'أفكّر...',
+    speaking: 'أتحدّث... تكلّم لمقاطعتي.',
+    you: 'أنت',
+    mute: 'كتم الميكروفون',
+    unmute: 'تشغيل الميكروفون',
+    end: 'إنهاء المحادثة',
   },
   contact: {
     subject: 'الموضوع',
