@@ -4,6 +4,7 @@ import { type CSSProperties, FormEvent, useCallback, useEffect, useRef, useState
 import {
   ArrowUp,
   ArrowUpRight,
+  AudioLines,
   BookOpen,
   Check,
   ChevronRight,
@@ -14,6 +15,7 @@ import {
   HelpCircle,
   Loader2,
   Mic,
+  MicOff,
   Minus,
   Plus,
   RotateCcw,
@@ -44,6 +46,10 @@ import type { VoiceConversation, VoicePhase } from '@/lib/voice-conversation'
 import type { HostBridge } from '@/lib/host-bridge'
 import { track } from '@vercel/analytics'
 import { type ActionResult, failureKey, type WebsiteAction, type WebsiteActionStep } from '@/lib/website-actions'
+import { toAssistantMessage } from '@/lib/rag-response'
+import type { RagSource } from '@/lib/rag-sources'
+import { type LiveCaptions, updateCaptions } from '@/lib/talk-captions'
+import { TalkSession, type TalkState } from '@/lib/talk-session'
 
 export interface OpportunityChatProps {
   opportunityId: string
@@ -73,6 +79,7 @@ export interface OpportunityChatProps {
 }
 
 type VoiceState = 'idle' | Exclude<VoicePhase, 'ended'>
+const NO_CAPTIONS: LiveCaptions = { user: null, agent: null }
 export type PanelState = 'closed' | 'open' | 'minimized'
 export type LauncherSize = { width: number; height: number }
 
@@ -100,6 +107,9 @@ export function OpportunityChat({
   // the microphone where the gateway can't serve voice (e.g. the Appwrite Function: no WebSockets).
   // Read at build time, so changing it in Vercel needs a new deployment.
   const voiceEnabled = !siteAssistant && process.env.NEXT_PUBLIC_AI_VOICE_ENABLED !== 'false'
+  // Talk mode (streaming voice, LiveKit): hands-free, for every assistant. Off unless
+  // NEXT_PUBLIC_VOICE_STREAMING=true (build time); hidden for the session once voice is unavailable.
+  const talkConfigured = process.env.NEXT_PUBLIC_VOICE_STREAMING === 'true'
   const name = assistantName || t.assistantName
   const [panelState, setPanelState] = useState<PanelState>('closed')
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -117,6 +127,15 @@ export function OpportunityChat({
     createOpportunityAiClient(socketUrl, embedToken, locale, siteAssistant ? `/api/assistants/${siteAssistant}/chat` : undefined),
   )
   const voiceRef = useRef<VoiceConversation | null>(null)
+  const [talkAvailable, setTalkAvailable] = useState(true)
+  const [talkState, setTalkState] = useState<TalkState | 'idle'>('idle')
+  const [captions, setCaptions] = useState<LiveCaptions>(NO_CAPTIONS)
+  const [userSpeaking, setUserSpeaking] = useState(false)
+  const [muted, setMuted] = useState(false)
+  const talkRef = useRef<TalkSession | null>(null)
+  // Final captions already added to the chat (a segment's final caption can arrive more than once).
+  const savedSegments = useRef(new Set<string>())
+  const talking = talkState !== 'idle'
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -136,6 +155,7 @@ export function OpportunityChat({
   }, [voiceState])
 
   useEffect(() => () => voiceRef.current?.end(), [])
+  useEffect(() => () => talkRef.current?.end(), [])
 
   useEffect(() => onPanelStateChange?.(panelState), [panelState, onPanelStateChange])
 
@@ -163,7 +183,7 @@ export function OpportunityChat({
 
   async function sendMessage(message = input) {
     const trimmed = message.trim()
-    if (!trimmed || isStreaming || voiceState !== 'idle') return
+    if (!trimmed || isStreaming || voiceState !== 'idle' || talking) return
     const userMessage: ChatMessage = { id: `user-${Date.now()}`, role: 'user', content: trimmed, createdAt: new Date().toISOString(), source: 'text' }
     setMessages((current) => [...current, userMessage])
     setInput('')
@@ -264,6 +284,64 @@ export function OpportunityChat({
     void conversation.start()
   }
 
+  // Talk mode: a hands-free conversation. The visitor's final captions and the assistant's answers
+  // (with their sources, suggestions and action cards) become normal chat messages, so the
+  // conversation can go on in text afterwards.
+  function startTalk() {
+    setError(null)
+    setCaptions(NO_CAPTIONS)
+    setMuted(false)
+    savedSegments.current.clear()
+    const session: TalkSession = new TalkSession(
+      {
+        body: siteAssistant ? { assistant: siteAssistant } : { opportunityId },
+        embedToken,
+        language: locale,
+        getPage: () => (hostBridge ? hostBridge.getTargets() : Promise.resolve(null)),
+      },
+      {
+        onState: setTalkState,
+        onCaption: (caption) => {
+          setCaptions((current) => updateCaptions(current, caption))
+          if (caption.speaker === 'user' && caption.final && caption.text && !savedSegments.current.has(caption.segmentId)) {
+            savedSegments.current.add(caption.segmentId)
+            addVoiceMessage('user', caption.text)
+          }
+        },
+        onMessage: (message) => {
+          if (message.type === 'error') return setError('AI_UNAVAILABLE')
+          const answer: ChatMessage = {
+            ...toAssistantMessage({ ...message.response, sources: message.response.sources as RagSource[] | undefined }),
+            source: 'voice',
+          }
+          // Website action cards show each step with the target's label, as the page named it.
+          if (answer.websiteActions?.length && session.page) {
+            answer.targetLabels = Object.fromEntries(session.page.targets.map((target) => [target.id, target.label]))
+          }
+          setMessages((current) => [...current, answer])
+        },
+        onUserSpeaking: setUserSpeaking,
+        onEnded: (reason) => {
+          talkRef.current = null
+          setTalkState('idle')
+          setUserSpeaking(false)
+          setCaptions(NO_CAPTIONS)
+          if (reason) setError(reason)
+          // Not set up, full or unreachable: no Talk button for the rest of the visit.
+          if (reason === 'VOICE_UNAVAILABLE') setTalkAvailable(false)
+        },
+      },
+    )
+    talkRef.current = session
+    void session.start()
+  }
+
+  function toggleMute() {
+    const next = !muted
+    setMuted(next)
+    void talkRef.current?.setMuted(next)
+  }
+
   // Click to talk: the mic starts a session and records; the next click sends the question.
   function handleMicClick() {
     const conversation = voiceRef.current
@@ -326,6 +404,9 @@ export function OpportunityChat({
             <div ref={messagesEndRef} />
           </div>
 
+          {talking && (
+            <TalkStatus t={t} state={talkState as TalkState} captions={captions} userSpeaking={userSpeaking} muted={muted} onMute={toggleMute} onEnd={() => talkRef.current?.end()} />
+          )}
           {voiceState !== 'idle' && <VoiceStatus t={t} state={voiceState} seconds={voiceSeconds} queuePosition={queuePosition} tool={voiceTool} onAction={handleMicClick} onEnd={() => voiceRef.current?.end()} />}
           <form onSubmit={handleSubmit} className="shrink-0 border-t border-(--assistant-primary)/10 bg-(--assistant-background) p-3 sm:p-4">
             <div className="flex items-center gap-2 rounded-2xl border border-(--assistant-primary)/15 bg-white px-2 py-2 shadow-sm focus-within:border-(--assistant-primary)/40 focus-within:ring-2 focus-within:ring-(--assistant-focus)/40">
@@ -333,13 +414,25 @@ export function OpportunityChat({
                 ref={inputRef}
                 value={input}
                 onChange={(event) => setInput(event.target.value)}
-                disabled={voiceState !== 'idle' || isStreaming}
+                disabled={voiceState !== 'idle' || isStreaming || talking}
                 placeholder={t.inputPlaceholder}
                 aria-label={t.askQuestion}
                 dir="auto"
                 className="min-w-0 flex-1 bg-transparent px-2 text-sm text-(--assistant-text) outline-none placeholder:text-(--assistant-muted)"
               />
-              {voiceEnabled && (
+              {talkConfigured && talkAvailable && !talking && voiceState === 'idle' && (
+                <button
+                  type="button"
+                  onClick={startTalk}
+                  disabled={isStreaming}
+                  aria-label={t.talk.start}
+                  title={t.talk.start}
+                  className={`flex size-9 shrink-0 items-center justify-center rounded-xl text-(--assistant-primary) transition hover:bg-(--assistant-surface) disabled:opacity-40 ${FOCUS_RING}`}
+                >
+                  <AudioLines className="size-4" />
+                </button>
+              )}
+              {voiceEnabled && !talking && (
                 <button
                   type="button"
                   onClick={handleMicClick}
@@ -352,7 +445,7 @@ export function OpportunityChat({
               )}
               <button
                 type="submit"
-                disabled={!input.trim() || isStreaming || voiceState !== 'idle'}
+                disabled={!input.trim() || isStreaming || voiceState !== 'idle' || talking}
                 aria-label={t.sendQuestion}
                 className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-(--assistant-accent) text-white transition hover:bg-(--assistant-accent-hover) disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--assistant-accent) focus-visible:ring-offset-2"
               >
@@ -811,6 +904,73 @@ function VoiceStatus({ t, state, seconds, queuePosition, tool, onAction, onEnd }
       {state === 'recording' && (
         <div className="mt-2 flex h-3 items-center justify-center gap-0.5">
           {Array.from({ length: 28 }, (_, index) => <span key={index} className="w-0.5 rounded-full bg-(--assistant-accent)" style={{ height: `${5 + ((index * 7) % 9)}px` }} />)}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// Talk mode's live view: what the assistant is doing, the latest captions of both sides, mute and end.
+function TalkStatus({
+  t,
+  state,
+  captions,
+  userSpeaking,
+  muted,
+  onMute,
+  onEnd,
+}: {
+  t: Messages
+  state: TalkState
+  captions: LiveCaptions
+  userSpeaking: boolean
+  muted: boolean
+  onMute: () => void
+  onEnd: () => void
+}) {
+  const labels: Record<TalkState, string> = {
+    connecting: t.talk.connecting,
+    initializing: t.talk.connecting,
+    listening: t.talk.listening,
+    thinking: t.talk.thinking,
+    speaking: t.talk.speaking,
+  }
+  const iconButton = `flex size-8 items-center justify-center rounded-lg border border-(--assistant-primary)/15 bg-white text-(--assistant-primary) hover:bg-(--assistant-background) ${FOCUS_RING}`
+  return (
+    <div className="shrink-0 border-t border-(--assistant-primary)/10 bg-(--assistant-surface) px-4 py-3" aria-live="polite">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2.5 text-sm font-medium text-(--assistant-primary)">
+          {state === 'speaking' ? (
+            <Volume2 className="size-4 shrink-0 animate-pulse text-(--assistant-accent)" />
+          ) : state === 'listening' ? (
+            <span className={`flex size-7 shrink-0 items-center justify-center rounded-full text-white transition ${userSpeaking && !muted ? 'scale-110 bg-(--assistant-accent)' : 'bg-(--assistant-primary)/60'}`}>
+              <Mic className="size-3.5" />
+            </span>
+          ) : (
+            <Loader2 className="size-4 shrink-0 animate-spin text-(--assistant-accent)" />
+          )}
+          <span className="truncate">{labels[state]}</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button onClick={onMute} aria-label={muted ? t.talk.unmute : t.talk.mute} aria-pressed={muted} className={iconButton}>
+            {muted ? <MicOff className="size-4" /> : <Mic className="size-4" />}
+          </button>
+          <button onClick={onEnd} aria-label={t.talk.end} className={iconButton}>
+            <X className="size-4" />
+          </button>
+        </div>
+      </div>
+      {(captions.agent || captions.user) && (
+        <div className="mt-2 space-y-1 text-xs leading-relaxed">
+          {captions.agent && captions.agent.text && (
+            <p dir="auto" className="line-clamp-2 text-(--assistant-text)">{captions.agent.text}</p>
+          )}
+          {captions.user && captions.user.text && (
+            <p dir="auto" className={`line-clamp-2 ${captions.user.final ? 'text-(--assistant-muted)' : 'italic text-(--assistant-muted)'}`}>
+              <span className="font-semibold">{t.talk.you}: </span>
+              {captions.user.text}
+            </p>
+          )}
         </div>
       )}
     </div>

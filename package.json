@@ -15,6 +15,7 @@
     "@vercel/analytics": "1.6.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "livekit-client": "2.26.3",
     "livekit-server-sdk": "2.20.2",
     "lucide-react": "^1.16.0",
     "next": "16.3.3",
