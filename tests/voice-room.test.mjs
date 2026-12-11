@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { createVoiceRoom, liveKitConfig } from '../lib/voice-room.ts'
+import { apiUrl, countConversations, createVoiceRoom, liveKitConfig, maxSessions, voiceIsFull } from '../lib/voice-room.ts'
 
 // Obviously fake and low-entropy, so CI secret scans leave it alone.
 const config = { url: 'wss://voice.example.test', apiKey: 'testkey', apiSecret: 'x'.repeat(48) }
@@ -48,4 +48,36 @@ test('a room token: one new room, the visitor context signed in, no metadata upd
 
   const other = await createVoiceRoom(config, context)
   assert.notEqual(other.room, room.room, 'each conversation gets its own room')
+})
+
+test('maxSessions and apiUrl', () => {
+  assert.equal(maxSessions({}), 3)
+  assert.equal(maxSessions({ VOICE_MAX_SESSIONS: '4' }), 4)
+  assert.equal(maxSessions({ VOICE_MAX_SESSIONS: '0' }), 3)
+  assert.equal(apiUrl('wss://voice.example.test'), 'https://voice.example.test')
+  assert.equal(apiUrl('ws://127.0.0.1:7880'), 'http://127.0.0.1:7880')
+})
+
+test('countConversations counts voice rooms with someone in them', () => {
+  const rooms = [
+    { name: 'voice-a', numParticipants: 2 },
+    { name: 'voice-b', numParticipants: 1 },
+    { name: 'voice-c', numParticipants: 0 },
+    { name: 'meeting', numParticipants: 5 },
+  ]
+  assert.equal(countConversations(rooms), 2)
+})
+
+test('voiceIsFull: full at the limit; a failing or slow check is not full', async () => {
+  const busy = async () => [
+    { name: 'voice-a', numParticipants: 2 },
+    { name: 'voice-b', numParticipants: 2 },
+    { name: 'voice-c', numParticipants: 2 },
+  ]
+  assert.equal(await voiceIsFull(config, 3, busy), true)
+  assert.equal(await voiceIsFull(config, 4, busy), false)
+  assert.equal(await voiceIsFull(config, 1, async () => { throw new Error('unreachable') }), false)
+  const started = Date.now()
+  assert.equal(await voiceIsFull(config, 1, () => new Promise(() => {})), false)
+  assert.ok(Date.now() - started < 3000, 'gives up after the timeout')
 })

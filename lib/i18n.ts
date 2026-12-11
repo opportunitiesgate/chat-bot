@@ -22,6 +22,7 @@ export type ErrorKey =
   | 'unreachable'
   | 'MICROPHONE_DENIED'
   | 'VOICE_UNAVAILABLE'
+  | 'VOICE_BUSY'
   | 'CONNECTION_CLOSED'
   | 'QUEUE_TIMEOUT'
   | 'SESSION_TIMEOUT'
@@ -232,6 +233,7 @@ const en: Messages = {
     unreachable: 'The assistant is unreachable right now.',
     MICROPHONE_DENIED: 'Microphone access was denied. Allow the microphone in your browser to talk to the assistant.',
     VOICE_UNAVAILABLE: 'The voice assistant is not available right now.',
+    VOICE_BUSY: 'All voice conversations are busy right now. Try again in a few minutes, or type your question.',
     CONNECTION_CLOSED: 'The voice connection was closed.',
     QUEUE_TIMEOUT: 'No voice session became available in time. Please try again later.',
     SESSION_TIMEOUT: 'The maximum voice session duration has been reached.',
@@ -367,6 +369,7 @@ const fr: Messages = {
     unreachable: 'L’assistant est injoignable pour le moment.',
     MICROPHONE_DENIED: 'L’accès au micro a été refusé. Autorisez le micro dans votre navigateur pour parler à l’assistant.',
     VOICE_UNAVAILABLE: 'L’assistant vocal n’est pas disponible pour le moment.',
+    VOICE_BUSY: 'Toutes les conversations vocales sont occupées. Réessayez dans quelques minutes, ou écrivez votre question.',
     CONNECTION_CLOSED: 'La connexion vocale a été fermée.',
     QUEUE_TIMEOUT: 'Aucune session vocale ne s’est libérée à temps. Réessayez plus tard.',
     SESSION_TIMEOUT: 'La durée maximale de la session vocale est atteinte.',
@@ -500,6 +503,7 @@ const ar: Messages = {
     unreachable: 'يتعذر الوصول إلى المساعد الآن.',
     MICROPHONE_DENIED: 'تم رفض الوصول إلى الميكروفون. اسمح باستخدام الميكروفون في متصفحك للتحدث مع المساعد.',
     VOICE_UNAVAILABLE: 'المساعد الصوتي غير متاح الآن.',
+    VOICE_BUSY: 'كل المحادثات الصوتية مشغولة الآن. حاول مرة أخرى بعد بضع دقائق، أو اكتب سؤالك.',
     CONNECTION_CLOSED: 'تم إغلاق الاتصال الصوتي.',
     QUEUE_TIMEOUT: 'لم تتوفر جلسة صوتية في الوقت المحدد. يرجى المحاولة لاحقًا.',
     SESSION_TIMEOUT: 'تم بلوغ الحد الأقصى لمدة الجلسة الصوتية.',

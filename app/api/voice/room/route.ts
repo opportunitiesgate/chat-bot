@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { embedClaimsFromRequest, siteClaimsFromRequest } from '@/lib/embed-token'
-import { createVoiceRoom, liveKitConfig, type VoiceContext } from '@/lib/voice-room'
+import { createVoiceRoom, liveKitConfig, type VoiceContext, voiceIsFull } from '@/lib/voice-room'
 
 // Streaming voice (opportunitiesgate/rag-getway#39): a LiveKit room for one conversation. The
 // visitor proves who they are with the same embed or site token as the chat routes; the browser
@@ -22,6 +22,11 @@ export async function POST(request: Request) {
   }
   if (!context) {
     return NextResponse.json({ error: 'This assistant session has expired. Please reload the page.' }, { status: 401 })
+  }
+
+  // All conversations taken: say so now (the widget shows "busy" and keeps the Talk button).
+  if (await voiceIsFull(config)) {
+    return NextResponse.json({ error: 'All voice conversations are busy.', code: 'BUSY' }, { status: 503 })
   }
 
   try {

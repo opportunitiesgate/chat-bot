@@ -310,6 +310,7 @@ export function OpportunityChat({
         },
         onMessage: (message) => {
           if (message.type === 'error') return setError('AI_UNAVAILABLE')
+          if (message.type !== 'answer') return
           const answer: ChatMessage = {
             ...toAssistantMessage({ ...message.response, sources: message.response.sources as RagSource[] | undefined }),
             source: 'voice',
