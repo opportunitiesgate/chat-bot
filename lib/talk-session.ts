@@ -26,6 +26,9 @@ export interface TalkHandlers {
   onMessage(message: AgentMessage): void
   /** The visitor's microphone picks up speech (for the speaking indicator). */
   onUserSpeaking(speaking: boolean): void
+  /** The browser blocks the assistant's voice until the visitor taps (iOS Safari after the connection
+   * awaits): show a button that calls `startAudio()`. False once it plays. */
+  onAudioBlocked?(blocked: boolean): void
   /** The conversation is over; `reason` when it ended on a failure. */
   onEnded(reason?: ErrorKey): void
 }
@@ -91,6 +94,7 @@ export class TalkSession {
       this.audioElements.push(element)
     })
     room.on(RoomEvent.ParticipantConnected, () => window.clearTimeout(this.joinTimer))
+    room.on(RoomEvent.AudioPlaybackStatusChanged, () => this.handlers.onAudioBlocked?.(!room.canPlaybackAudio))
     room.on(RoomEvent.ParticipantAttributesChanged, (changed, participant) => {
       if (participant === room.localParticipant) return
       const state = agentState(changed)
@@ -134,10 +138,13 @@ export class TalkSession {
 
     try {
       await room.connect(url, token)
-      await room.startAudio() // allowed: still within the click that started Talk mode
     } catch {
       return this.finish('VOICE_UNAVAILABLE')
     }
+    // Desktop browsers still count the click that started Talk mode; iOS Safari doesn't after the
+    // awaits above, so playback may stay blocked until a tap (onAudioBlocked → startAudio()).
+    await room.startAudio().catch(() => undefined)
+    this.handlers.onAudioBlocked?.(!room.canPlaybackAudio)
     try {
       await room.localParticipant.setMicrophoneEnabled(true, { echoCancellation: true, noiseSuppression: true, autoGainControl: true })
     } catch {
@@ -147,6 +154,15 @@ export class TalkSession {
       this.joinTimer = window.setTimeout(() => this.finish('VOICE_UNAVAILABLE'), AGENT_JOIN_TIMEOUT_MS)
     }
     void this.sendPage(true)
+  }
+
+  /** From a tap: lets the assistant's voice play where the browser blocked it. */
+  async startAudio(): Promise<void> {
+    const room = this.room
+    if (!room) return
+    await room.startAudio().catch(() => undefined)
+    for (const element of this.audioElements) void element.play?.().catch(() => undefined)
+    this.handlers.onAudioBlocked?.(!room.canPlaybackAudio)
   }
 
   async setMuted(muted: boolean): Promise<void> {

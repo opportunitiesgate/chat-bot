@@ -1,6 +1,6 @@
 import type { ChatMessage } from '@/lib/opportunity-ai-client'
-import { type RagSource, toContactActions, toSourceReferences, toSuggestions } from '@/lib/rag-sources'
-import { toWebsiteActions } from '@/lib/website-actions'
+import { type RagSource, toContactActions, toSourceReferences, toSuggestions } from './rag-sources.ts'
+import { parseIntent, toWebsiteActions } from './website-actions.ts'
 
 // Response of the rag-getway chat routes (POST /v1/<assistant>/chat), shared by the API routes.
 export interface RagChatResponse {
@@ -8,6 +8,8 @@ export interface RagChatResponse {
   sources?: RagSource[]
   suggestions?: unknown
   actions?: unknown
+  /** answer | action | both | unclear (assistant-contract.md); absent from older AI servers. */
+  intent?: unknown
 }
 
 export function isRagChatResponse(value: unknown): value is RagChatResponse {
@@ -27,6 +29,7 @@ export function toAssistantMessage(data: RagChatResponse): ChatMessage {
     suggestions: toSuggestions(data.suggestions),
     actions: toContactActions(data.actions),
     websiteActions: toWebsiteActions(data.actions),
+    ...(parseIntent(data.intent) ? { intent: parseIntent(data.intent) } : {}),
   }
 }
 

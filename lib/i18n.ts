@@ -92,6 +92,8 @@ export interface Messages {
     mute: string
     unmute: string
     end: string
+    /** Button when the browser blocks the assistant's voice until a tap (iOS). */
+    tapToHear: string
   }
   /** The card for a message to the team drafted by the assistant. */
   contact: {
@@ -113,7 +115,16 @@ export interface Messages {
     running: string
     stop: string
     done: string
-    ops: Record<'navigate' | 'click' | 'fill' | 'clear' | 'select' | 'check' | 'open' | 'close' | 'next' | 'previous' | 'go' | 'highlight' | 'focus' | 'wait', string>
+    ops: Record<
+      'navigate' | 'click' | 'fill' | 'clear' | 'select' | 'check' | 'open' | 'close' | 'next' | 'previous' | 'go' | 'highlight' | 'focus' | 'wait' | 'scroll' | 'submit' | 'compose',
+      string
+    >
+    /** The values of a scroll step. */
+    scroll: Record<'up' | 'down' | 'top' | 'bottom', string>
+    /** The window, the target of a page-wide scroll. */
+    page: string
+    /** Bar shown on phones while an action runs on the page (the widget shrinks to it). */
+    acting: string
     failures: Record<'expired' | 'used' | 'confirm' | 'busy' | 'stopped' | 'notFound' | 'unavailable' | 'noPage' | 'generic', string>
   }
   errors: Record<ErrorKey, string>
@@ -179,6 +190,7 @@ const en: Messages = {
     mute: 'Mute microphone',
     unmute: 'Unmute microphone',
     end: 'End conversation',
+    tapToHear: 'Tap to hear the assistant',
   },
   contact: {
     subject: 'Subject',
@@ -213,7 +225,13 @@ const en: Messages = {
       highlight: 'Show',
       focus: 'Go to',
       wait: 'Wait for',
+      scroll: 'Scroll',
+      submit: 'Send',
+      compose: 'Write in the chat',
     },
+    scroll: { up: 'up', down: 'down', top: 'to the top', bottom: 'to the bottom' },
+    page: 'the page',
+    acting: 'Working on the page…',
     failures: {
       expired: 'This action has expired. Ask me again.',
       used: 'This action was already done. Ask me again to do it once more.',
@@ -315,6 +333,7 @@ const fr: Messages = {
     mute: 'Couper le micro',
     unmute: 'Réactiver le micro',
     end: 'Terminer la conversation',
+    tapToHear: 'Touchez pour entendre l’assistant',
   },
   contact: {
     subject: 'Objet',
@@ -349,7 +368,13 @@ const fr: Messages = {
       highlight: 'Montrer',
       focus: 'Aller à',
       wait: 'Attendre',
+      scroll: 'Faire défiler',
+      submit: 'Envoyer',
+      compose: 'Écrire dans le chat',
     },
+    scroll: { up: 'vers le haut', down: 'vers le bas', top: 'tout en haut', bottom: 'tout en bas' },
+    page: 'la page',
+    acting: 'Action en cours sur la page…',
     failures: {
       expired: 'Cette action a expiré. Redemandez-moi.',
       used: 'Cette action a déjà été effectuée. Redemandez-moi pour la refaire.',
@@ -449,6 +474,7 @@ const ar: Messages = {
     mute: 'كتم الميكروفون',
     unmute: 'تشغيل الميكروفون',
     end: 'إنهاء المحادثة',
+    tapToHear: 'اضغط لسماع المساعد',
   },
   contact: {
     subject: 'الموضوع',
@@ -483,7 +509,13 @@ const ar: Messages = {
       highlight: 'إظهار',
       focus: 'الانتقال إلى',
       wait: 'انتظار',
+      scroll: 'تمرير',
+      submit: 'إرسال',
+      compose: 'الكتابة في المحادثة',
     },
+    scroll: { up: 'للأعلى', down: 'للأسفل', top: 'إلى الأعلى تماماً', bottom: 'إلى الأسفل تماماً' },
+    page: 'الصفحة',
+    acting: 'جارٍ التنفيذ على الصفحة…',
     failures: {
       expired: 'انتهت صلاحية هذا الإجراء. اطلب مني مرة أخرى.',
       used: 'تم تنفيذ هذا الإجراء من قبل. اطلب مني مرة أخرى لإعادته.',

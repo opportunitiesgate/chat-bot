@@ -1,7 +1,7 @@
 'use client'
 
 import { type CSSProperties, useCallback, useEffect, useMemo, useState } from 'react'
-import { type LauncherSize, OpportunityChat, type PanelState } from '@/components/opportunity-chat'
+import { type HostState, type LauncherSize, OpportunityChat } from '@/components/opportunity-chat'
 import type { Locale } from '@/lib/i18n'
 import { createHostBridge, postToHost } from '@/lib/host-bridge'
 import type { OpportunitySuggestion } from '@/lib/opportunity-ai-client'
@@ -13,7 +13,7 @@ import type { SiteAssistant } from '@/lib/embed-token'
 // (lib/host-bridge.ts, which also carries website actions).
 // `size` (closed / minimized only) is the room the widget needs, padding included.
 export type EmbedMessage =
-  | { type: 'opportunity-assistant:state'; state: PanelState; size?: LauncherSize }
+  | { type: 'opportunity-assistant:state'; state: HostState; size?: LauncherSize }
   | { type: 'opportunity-assistant:navigate'; opportunityId: string; slug: string }
   | { type: 'opportunity-assistant:unavailable' }
 
@@ -34,7 +34,7 @@ interface EmbeddedAssistantProps {
 }
 
 export function EmbeddedAssistant({ allowedOrigins, ...chat }: EmbeddedAssistantProps) {
-  const [state, setState] = useState<PanelState>('closed')
+  const [state, setState] = useState<HostState>('closed')
   const [launcher, setLauncher] = useState<LauncherSize | null>(null)
   // Website actions: the host page lists its targets and runs signed actions (lib/host-bridge.ts).
   const hostBridge = useMemo(() => createHostBridge(allowedOrigins), [allowedOrigins])

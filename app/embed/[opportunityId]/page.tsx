@@ -5,7 +5,7 @@ import { embedAllowedOrigins, verifyEmbedToken } from '@/lib/embed-token'
 
 // Rendered inside an iframe on the OpportunitiesGate opportunity page. A fixed light scheme
 // keeps the iframe transparent over the host page (a scheme mismatch paints a backdrop).
-export const viewport: Viewport = { colorScheme: 'light' }
+export const viewport: Viewport = { colorScheme: 'light', width: 'device-width', initialScale: 1, viewportFit: 'cover', interactiveWidget: 'resizes-content' }
 export const dynamic = 'force-dynamic'
 
 export default async function EmbedPage({
