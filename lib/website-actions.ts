@@ -4,9 +4,29 @@
 // the visitor's [Do it] when the action needs it. The widget never builds or edits steps itself.
 // Plain TypeScript, so it runs on the server (routes) and in node --test.
 
-export type TargetRole = 'button' | 'link' | 'textbox' | 'select' | 'toggle' | 'disclosure' | 'pagination'
+export type TargetRole = 'button' | 'link' | 'textbox' | 'select' | 'toggle' | 'disclosure' | 'pagination' | 'scrollable'
 
-const ROLES: readonly string[] = ['button', 'link', 'textbox', 'select', 'toggle', 'disclosure', 'pagination']
+const ROLES: readonly string[] = ['button', 'link', 'textbox', 'select', 'toggle', 'disclosure', 'pagination', 'scrollable']
+
+/**
+ * The operations a website action may contain: the same strict whitelist as the AI server and the
+ * site (assistant-contract.md). An action with any other operation is dropped whole.
+ * `compose` is run by the widget only: it fills the chat input and never sends.
+ */
+export const OPERATIONS: readonly string[] = [
+  'navigate', 'highlight', 'focus', 'click', 'fill', 'clear', 'select', 'check', 'open', 'close',
+  'next', 'previous', 'go', 'wait', 'scroll', 'submit', 'compose',
+]
+
+/** The chat response's reading of the visitor's message (absent: an AI server that doesn't send it). */
+export type Intent = 'answer' | 'action' | 'both' | 'unclear'
+
+export function parseIntent(value: unknown): Intent | undefined {
+  return value === 'answer' || value === 'action' || value === 'both' || value === 'unclear' ? value : undefined
+}
+
+/** Longest text a compose step may put in the chat input. */
+export const MAX_COMPOSE = 2000
 
 export interface PageTarget {
   id: string
@@ -22,6 +42,8 @@ export interface PageTarget {
 export interface PageContext {
   path: string
   locale: string
+  /** The visitor's screen, as the site reports it (optional, for older sites). */
+  viewport?: 'mobile' | 'desktop'
   targets: PageTarget[]
 }
 
@@ -30,6 +52,8 @@ export interface WebsiteActionStep {
   op: string
   target?: string
   page?: string
+  /** A navigate step's route parameters (e.g. the opportunity's slug), for showing what opens. */
+  params?: Record<string, string>
   value?: string | number | boolean
 }
 
@@ -98,7 +122,8 @@ export function parsePageContext(value: unknown): PageContext | undefined {
     if (href !== undefined) clean.href = href
     return [clean]
   })
-  return { path, locale, targets }
+  const viewport = page.viewport === 'mobile' || page.viewport === 'desktop' ? page.viewport : undefined
+  return { path, locale, ...(viewport ? { viewport } : {}), targets }
 }
 
 const text = (value: unknown): value is string => typeof value === 'string' && value.trim() !== ''
@@ -111,6 +136,9 @@ export function toWebsiteActions(value: unknown): WebsiteAction[] {
     const { id, label, token, expiresAt, preview } = item as Record<string, unknown>
     const { confirm, steps } = (preview && typeof preview === 'object' ? preview : {}) as Record<string, unknown>
     if (!text(id) || !text(label) || !text(token) || !text(expiresAt) || !Array.isArray(steps)) return []
+    const shown = steps.map(toStep)
+    // Strict whitelist: one unknown (or malformed) step and the whole action is dropped.
+    if (shown.length === 0 || shown.some((step) => step === null)) return []
     return [
       {
         id,
@@ -119,21 +147,43 @@ export function toWebsiteActions(value: unknown): WebsiteAction[] {
         expiresAt,
         // Anything but an explicit "none" asks the visitor first.
         confirm: confirm === 'none' ? 'none' : 'before',
-        steps: steps.flatMap((step): WebsiteActionStep[] => {
-          if (!step || typeof step !== 'object' || typeof step.op !== 'string') return []
-          const { op, target, page, value } = step as Record<string, unknown>
-          return [
-            {
-              op: op as string,
-              ...(typeof target === 'string' ? { target } : {}),
-              ...(typeof page === 'string' ? { page } : {}),
-              ...(typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? { value } : {}),
-            },
-          ]
-        }),
+        steps: shown as WebsiteActionStep[],
       },
     ]
   })
+}
+
+function toStep(step: unknown): WebsiteActionStep | null {
+  if (!step || typeof step !== 'object') return null
+  const { op, target, page, params, value } = step as Record<string, unknown>
+  if (typeof op !== 'string' || !OPERATIONS.includes(op)) return null
+  if (op === 'compose' && (typeof value !== 'string' || value.length > MAX_COMPOSE)) return null
+  const cleanParams =
+    params && typeof params === 'object' && !Array.isArray(params)
+      ? Object.fromEntries(
+          Object.entries(params as Record<string, unknown>).flatMap(([key, item]) =>
+            typeof item === 'string' || typeof item === 'number' ? [[key.slice(0, 50), String(item).slice(0, 200)]] : [],
+          ),
+        )
+      : undefined
+  return {
+    op,
+    ...(typeof target === 'string' ? { target } : {}),
+    ...(typeof page === 'string' ? { page } : {}),
+    ...(cleanParams && Object.keys(cleanParams).length > 0 ? { params: cleanParams } : {}),
+    ...(typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? { value } : {}),
+  }
+}
+
+/** The text a compose step puts in the chat input once the page reports success, or null. */
+export function composeText(action: WebsiteAction): string | null {
+  const step = action.steps.findLast((item) => item.op === 'compose')
+  return step && typeof step.value === 'string' ? step.value : null
+}
+
+/** True when every step is compose: nothing happens on the page, so the widget stays open. */
+export function onlyCompose(action: WebsiteAction): boolean {
+  return action.steps.every((step) => step.op === 'compose')
 }
 
 /** The page's reply to `assistant:run`, validated, or null. */

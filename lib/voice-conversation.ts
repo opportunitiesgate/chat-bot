@@ -70,6 +70,9 @@ export class VoiceConversation {
   async start(): Promise<void> {
     this.setPhase('connecting')
     this.audioContext = new AudioContext()
+    // iOS Safari creates it suspended: resume while still inside the tap, or the answer stays silent.
+    void this.audioContext.resume().catch(() => undefined)
+    document.addEventListener('visibilitychange', this.onVisibility)
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
     } catch {
@@ -100,6 +103,8 @@ export class VoiceConversation {
   /** Start recording a question (the session must be ready). */
   startRecording(): void {
     if (this.phase !== 'ready' || !this.stream) return
+    // Called from a tap (or right after one): wake audio a phone suspended in the background.
+    this.wakeAudio()
     const mimeType = RECORDER_MIME_TYPES.find((type) => MediaRecorder.isTypeSupported(type))
     const recorder = new MediaRecorder(this.stream, mimeType ? { mimeType } : undefined)
     recorder.ondataavailable = (event) => {
@@ -130,6 +135,17 @@ export class VoiceConversation {
     this.playing.clear()
     this.playChain = Promise.resolve()
     if (this.phase === 'speaking') this.setPhase('ready')
+  }
+
+  /** Back from the background (phones suspend audio there): resume playback when allowed. */
+  private readonly onVisibility = (): void => {
+    if (document.visibilityState === 'visible') this.wakeAudio()
+  }
+
+  private wakeAudio(): void {
+    const context = this.audioContext
+    // 'interrupted' is iOS's state after a call or a trip to the background.
+    if (context && context.state !== 'running' && context.state !== 'closed') void context.resume().catch(() => undefined)
   }
 
   end(): void {
@@ -249,6 +265,7 @@ export class VoiceConversation {
   private finish(reason?: ErrorKey): void {
     if (this.ended) return
     this.ended = true
+    document.removeEventListener('visibilitychange', this.onVisibility)
     if (this.recorder) {
       this.recorder.ondataavailable = null
       this.recorder.onstop = null

@@ -6,7 +6,7 @@ import { embedAllowedOrigins, verifySiteToken } from '@/lib/embed-token'
 // A site-wide assistant (e.g. /embed/assistant/site), framed on the OpportunitiesGate site's public
 // pages. Same look options and host messages as the opportunity embed; a site token instead of an
 // opportunity token.
-export const viewport: Viewport = { colorScheme: 'light' }
+export const viewport: Viewport = { colorScheme: 'light', width: 'device-width', initialScale: 1, viewportFit: 'cover', interactiveWidget: 'resizes-content' }
 export const dynamic = 'force-dynamic'
 
 export default async function SiteAssistantEmbedPage({

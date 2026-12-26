@@ -2,7 +2,7 @@ import type { ErrorKey, Locale } from '@/lib/i18n'
 import { type HistoryEntry, OPENING_MESSAGE_ID } from '@/lib/chat-history'
 import { createSseParser } from '@/lib/sse'
 import { VoiceConversation, type VoiceHandlers } from '@/lib/voice-conversation'
-import type { PageContext, WebsiteAction } from '@/lib/website-actions'
+import type { Intent, PageContext, WebsiteAction } from '@/lib/website-actions'
 
 export type SourceKind = 'page' | 'organization' | 'web' | 'site'
 
@@ -63,6 +63,8 @@ export interface ChatMessage {
   actions?: ContactAction[]
   /** Steps on the host page, signed by the AI server (lib/website-actions.ts). */
   websiteActions?: WebsiteAction[]
+  /** How the AI server read the question: `unclear` answers with a clarifying question. */
+  intent?: Intent
   /** Browser only: the labels of the page's targets when the question was asked, for showing steps. */
   targetLabels?: Record<string, string>
 }

@@ -45,7 +45,7 @@ import {
 import type { VoiceConversation, VoicePhase } from '@/lib/voice-conversation'
 import type { HostBridge } from '@/lib/host-bridge'
 import { track } from '@vercel/analytics'
-import { type ActionResult, failureKey, type WebsiteAction, type WebsiteActionStep } from '@/lib/website-actions'
+import { type ActionResult, composeText, failureKey, onlyCompose, type WebsiteAction, type WebsiteActionStep } from '@/lib/website-actions'
 import { toAssistantMessage } from '@/lib/rag-response'
 import type { RagSource } from '@/lib/rag-sources'
 import { type LiveCaptions, updateCaptions } from '@/lib/talk-captions'
@@ -59,7 +59,8 @@ export interface OpportunityChatProps {
   embedToken?: string
   /** Inside the host page's iframe: the widget fills the iframe, which the host sizes. */
   embedded?: boolean
-  onPanelStateChange?: (state: PanelState) => void
+  /** The state to report to the host: `acting` on phones while an action runs on the page. */
+  onPanelStateChange?: (state: HostState) => void
   /** Size of the closed launcher or the minimized pill, so the host can fit the iframe to it. */
   onLauncherResize?: (size: LauncherSize) => void
   /** Opens a suggested opportunity in the host page; returns false when it cannot (no host). */
@@ -81,6 +82,8 @@ export interface OpportunityChatProps {
 type VoiceState = 'idle' | Exclude<VoicePhase, 'ended'>
 const NO_CAPTIONS: LiveCaptions = { user: null, agent: null }
 export type PanelState = 'closed' | 'open' | 'minimized'
+/** What the host is told: the panel's state, or `acting` (phones: shrunk to a bar while an action runs). */
+export type HostState = PanelState | 'acting'
 export type LauncherSize = { width: number; height: number }
 
 // Every color comes from the .assistant-theme variables (app/globals.css), so the host can restyle it.
@@ -132,12 +135,23 @@ export function OpportunityChat({
   const [captions, setCaptions] = useState<LiveCaptions>(NO_CAPTIONS)
   const [userSpeaking, setUserSpeaking] = useState(false)
   const [muted, setMuted] = useState(false)
+  // iOS Safari: the assistant's voice waits for a tap (TalkSession.onAudioBlocked).
+  const [audioBlocked, setAudioBlocked] = useState(false)
   const talkRef = useRef<TalkSession | null>(null)
   // Final captions already added to the chat (a segment's final caption can arrive more than once).
   const savedSegments = useRef(new Set<string>())
   const talking = talkState !== 'idle'
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  // Below `sm` the open panel is a full-screen sheet (the host makes the iframe full screen there too).
+  const narrow = useMediaQuery('(max-width: 639px)')
+  // A phone's screen, whatever the iframe's size: the closed button is then a small round one.
+  const phone = usePhoneScreen()
+  const sheet = narrow && panelState === 'open'
+  const viewport = useVisualViewport(sheet)
+  // Actions running on the page while the sheet covers it: the widget shrinks to a bar meanwhile.
+  const [acting, setActing] = useState(0)
+  const hostState: HostState = panelState === 'open' && acting > 0 ? 'acting' : panelState
 
   useEffect(() => {
     if (panelState === 'open' && messages.length === 0) setMessages([createOpeningMessage(t.opening)])
@@ -157,12 +171,60 @@ export function OpportunityChat({
   useEffect(() => () => voiceRef.current?.end(), [])
   useEffect(() => () => talkRef.current?.end(), [])
 
-  useEffect(() => onPanelStateChange?.(panelState), [panelState, onPanelStateChange])
+  useEffect(() => onPanelStateChange?.(hostState), [hostState, onPanelStateChange])
+
+  // Sheet: no page scroll behind it, Escape and the back gesture close it.
+  useEffect(() => {
+    if (!sheet) return
+    const root = document.documentElement
+    const previous = root.style.overflow
+    root.style.overflow = 'hidden'
+    window.history.pushState({ assistantSheet: true }, '')
+    const onPopState = () => setPanelState('closed')
+    window.addEventListener('popstate', onPopState)
+    return () => {
+      root.style.overflow = previous
+      window.removeEventListener('popstate', onPopState)
+      // Closed by a button: drop the entry the sheet added, so back doesn't need two presses.
+      if (window.history.state?.assistantSheet) window.history.back()
+    }
+  }, [sheet])
+
+  useEffect(() => {
+    if (panelState !== 'open') return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPanelState('closed')
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [panelState])
+
+  // A website action starts: on a phone the sheet would hide the page, so it shrinks to the bar,
+  // unless the action only writes in the chat (compose), which needs the sheet.
+  const onActionStart = useCallback(
+    (action: WebsiteAction) => {
+      if (narrow && !onlyCompose(action)) setActing((count) => count + 1)
+    },
+    [narrow],
+  )
+  const onActionEnd = useCallback(
+    (action: WebsiteAction, ok: boolean, shrank: boolean) => {
+      if (shrank) setActing((count) => Math.max(0, count - 1))
+      const text = ok ? composeText(action) : null
+      // compose: the text goes in the input for the visitor to read, edit and send; never sent here.
+      if (text !== null) {
+        setInput(text)
+        window.setTimeout(() => inputRef.current?.focus(), 50)
+      }
+    },
+    [],
+  )
+
 
   // The launcher's width depends on the language, the name and the logo: report it as it changes.
   const launcherObserver = useRef<ResizeObserver | null>(null)
   const launcherRef = useCallback(
-    (element: HTMLButtonElement | null) => {
+    (element: HTMLElement | null) => {
       launcherObserver.current?.disconnect()
       launcherObserver.current = null
       if (!element || !onLauncherResize) return
@@ -322,10 +384,12 @@ export function OpportunityChat({
           setMessages((current) => [...current, answer])
         },
         onUserSpeaking: setUserSpeaking,
+        onAudioBlocked: setAudioBlocked,
         onEnded: (reason) => {
           talkRef.current = null
           setTalkState('idle')
           setUserSpeaking(false)
+          setAudioBlocked(false)
           setCaptions(NO_CAPTIONS)
           if (reason) setError(reason)
           // Not set up, full or unreachable: no Talk button for the rest of the visit.
@@ -354,17 +418,29 @@ export function OpportunityChat({
   }
 
   const isVisible = panelState !== 'closed'
-  const position = embedded
-    ? 'fixed inset-0 flex flex-col items-end justify-end p-3'
-    : 'fixed bottom-5 end-5 z-50 flex flex-col items-end gap-3 sm:bottom-7 sm:end-7'
+  const position = sheet
+    ? 'fixed inset-x-0 top-0 z-50 flex flex-col'
+    : embedded
+      ? 'fixed inset-0 flex flex-col items-end justify-end p-3'
+      : 'fixed bottom-5 end-5 z-50 flex flex-col items-end gap-3 sm:bottom-7 sm:end-7'
+  // The sheet follows the visual viewport, so the on-screen keyboard never hides the composer.
+  const sheetStyle: CSSProperties | undefined = sheet
+    ? { height: viewport ? `${viewport.height}px` : '100dvh', transform: viewport?.offsetTop ? `translateY(${viewport.offsetTop}px)` : undefined }
+    : undefined
   return (
-    <div dir={isRtl(locale) ? 'rtl' : 'ltr'} lang={locale} style={themeStyle} className={`assistant-theme ${position}`}>
+    <div dir={isRtl(locale) ? 'rtl' : 'ltr'} lang={locale} style={{ ...themeStyle, ...sheetStyle }} className={`assistant-theme ${hostState === 'acting' ? (embedded ? 'fixed inset-0 flex flex-col items-end justify-end p-3' : 'fixed inset-x-3 bottom-3 z-50 flex justify-center') : position}`}>
       {isVisible && panelState === 'open' && (
         <section
           aria-label={name}
-          className={`flex ${embedded ? 'h-full w-full' : 'h-[min(700px,calc(100vh-2rem))] w-[min(430px,calc(100vw-2rem))] sm:h-[680px]'} flex-col overflow-hidden rounded-[24px] border border-(--assistant-primary)/15 bg-(--assistant-background) shadow-[0_24px_70px_rgba(13,29,79,0.2)]`}
+          aria-modal={sheet ? true : undefined}
+          role={sheet ? 'dialog' : undefined}
+          // Hidden, not unmounted, while an action runs: its card keeps waiting for the page's result.
+          className={`${hostState === 'acting' ? 'hidden' : 'flex'} ${sheet ? 'h-full w-full' : embedded ? 'h-full w-full rounded-[24px] border border-(--assistant-primary)/15 shadow-[0_24px_70px_rgba(13,29,79,0.2)]' : 'h-[min(700px,calc(100vh-2rem))] w-[min(430px,calc(100vw-2rem))] rounded-[24px] border border-(--assistant-primary)/15 shadow-[0_24px_70px_rgba(13,29,79,0.2)] sm:h-[680px]'} flex-col overflow-hidden bg-(--assistant-background)`}
         >
-          <header className="shrink-0 border-b border-(--assistant-primary)/10 bg-(--assistant-primary) px-5 pb-4 pt-5 text-(--assistant-background)">
+          <header
+            className={`shrink-0 border-b border-(--assistant-primary)/10 bg-(--assistant-primary) text-(--assistant-background) ${sheet ? 'px-4 pb-3' : 'px-5 pb-4 pt-5'}`}
+            style={sheet ? { paddingTop: 'max(0.75rem, env(safe-area-inset-top))', paddingInline: 'max(1rem, env(safe-area-inset-left)) max(1rem, env(safe-area-inset-right))' } : undefined}
+          >
             <div className="flex items-start justify-between gap-3">
               <div className="flex min-w-0 items-center gap-3">
                 <Logo logoUrl={logoUrl} className="size-10 rounded-2xl" iconClassName="size-5" />
@@ -376,15 +452,15 @@ export function OpportunityChat({
                 </div>
               </div>
               <div className="flex items-center gap-1">
-                <button onClick={() => setPanelState('minimized')} aria-label={t.minimize} className={`rounded-lg p-2 text-(--assistant-on-primary-muted) transition hover:bg-white/10 hover:text-white ${FOCUS_RING}`}>
+                <button onClick={() => setPanelState('minimized')} aria-label={t.minimize} className={`rounded-lg ${sheet ? 'p-2.5' : 'p-2'} text-(--assistant-on-primary-muted) transition hover:bg-white/10 hover:text-white ${FOCUS_RING}`}>
                   <Minus className="size-4" />
                 </button>
-                <button onClick={() => setPanelState('closed')} aria-label={t.close} className={`rounded-lg p-2 text-(--assistant-on-primary-muted) transition hover:bg-white/10 hover:text-white ${FOCUS_RING}`}>
+                <button onClick={() => setPanelState('closed')} aria-label={t.close} className={`rounded-lg ${sheet ? 'p-2.5' : 'p-2'} text-(--assistant-on-primary-muted) transition hover:bg-white/10 hover:text-white ${FOCUS_RING}`}>
                   <X className="size-4" />
                 </button>
               </div>
             </div>
-            <div className="mt-4 flex items-center gap-2 rounded-xl border border-white/10 bg-white/8 px-3 py-2 text-xs text-(--assistant-on-primary-muted)">
+            <div className={`${sheet ? 'mt-3' : 'mt-4'} flex items-center gap-2 rounded-xl border border-white/10 bg-white/8 px-3 py-2 text-xs text-(--assistant-on-primary-muted)`}>
               <FileText className="size-3.5 shrink-0 text-(--assistant-focus)" />
               <span className="truncate">
                 {t.answeringAbout} <strong className="font-medium">{t.thisOpportunity}</strong>
@@ -392,11 +468,21 @@ export function OpportunityChat({
             </div>
           </header>
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-5">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 sm:px-5">
             <OpportunityContext t={t} name={opportunityName || t.thisOpportunity} />
             <div className="space-y-5">
-              {messages.map((message) => (
-                <ChatBubble key={message.id} message={message} t={t} onOpenSuggestion={openSuggestion} onSendContact={sendContact} hostBridge={hostBridge} />
+  {messages.map((message) => (
+                <ChatBubble
+                  key={message.id}
+                  message={message}
+                  t={t}
+                  onOpenSuggestion={openSuggestion}
+                  onSendContact={sendContact}
+                  hostBridge={hostBridge}
+                  onActionStart={onActionStart}
+                  onActionEnd={onActionEnd}
+                  willShrink={narrow}
+                />
               ))}
               {isStreaming && !hasStreamText && <StreamingMessage t={t} />}
             </div>
@@ -406,10 +492,14 @@ export function OpportunityChat({
           </div>
 
           {talking && (
-            <TalkStatus t={t} state={talkState as TalkState} captions={captions} userSpeaking={userSpeaking} muted={muted} onMute={toggleMute} onEnd={() => talkRef.current?.end()} />
+            <TalkStatus t={t} state={talkState as TalkState} captions={captions} userSpeaking={userSpeaking} muted={muted} onMute={toggleMute} onEnd={() => talkRef.current?.end()} audioBlocked={audioBlocked} onStartAudio={() => void talkRef.current?.startAudio()} />
           )}
           {voiceState !== 'idle' && <VoiceStatus t={t} state={voiceState} seconds={voiceSeconds} queuePosition={queuePosition} tool={voiceTool} onAction={handleMicClick} onEnd={() => voiceRef.current?.end()} />}
-          <form onSubmit={handleSubmit} className="shrink-0 border-t border-(--assistant-primary)/10 bg-(--assistant-background) p-3 sm:p-4">
+          <form
+            onSubmit={handleSubmit}
+            className="shrink-0 border-t border-(--assistant-primary)/10 bg-(--assistant-background) p-3 sm:p-4"
+            style={sheet ? { paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' } : undefined}
+          >
             <div className="flex items-center gap-2 rounded-2xl border border-(--assistant-primary)/15 bg-white px-2 py-2 shadow-sm focus-within:border-(--assistant-primary)/40 focus-within:ring-2 focus-within:ring-(--assistant-focus)/40">
               <input
                 ref={inputRef}
@@ -419,7 +509,7 @@ export function OpportunityChat({
                 placeholder={t.inputPlaceholder}
                 aria-label={t.askQuestion}
                 dir="auto"
-                className="min-w-0 flex-1 bg-transparent px-2 text-sm text-(--assistant-text) outline-none placeholder:text-(--assistant-muted)"
+                className="min-w-0 flex-1 bg-transparent px-2 text-base text-(--assistant-text) sm:text-sm outline-none placeholder:text-(--assistant-muted)"
               />
               {talkConfigured && talkAvailable && !talking && voiceState === 'idle' && (
                 <button
@@ -457,6 +547,16 @@ export function OpportunityChat({
           </form>
         </section>
       )}
+      {hostState === 'acting' && (
+        <div ref={launcherRef} role="status" className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-(--assistant-primary) py-2 ps-4 pe-2 text-sm font-medium text-white shadow-lg">
+          <Loader2 className="size-4 animate-spin text-(--assistant-focus)" />
+          <span className="max-w-[14rem] truncate">{t.websiteAction.acting}</span>
+          <button type="button" onClick={() => hostBridge?.stop()} className={`flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold hover:bg-white/20 ${FOCUS_RING}`}>
+            <Square className="size-3" />
+            {t.websiteAction.stop}
+          </button>
+        </div>
+      )}
       {isVisible && panelState === 'minimized' && (
         <button ref={launcherRef} onClick={() => setPanelState('open')} className={`flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-(--assistant-primary) px-4 py-3 text-sm font-medium text-white shadow-lg transition hover:bg-(--assistant-primary-hover) ${FOCUS_RING}`}>
           <Logo logoUrl={logoUrl} className="size-5 rounded-md" iconClassName="size-3" />
@@ -469,11 +569,11 @@ export function OpportunityChat({
           ref={launcherRef}
           onClick={openPanel}
           aria-label={t.open(name)}
-          className="group flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-(--assistant-primary) px-4 py-3 text-sm font-semibold text-white shadow-[0_10px_30px_rgba(22,70,66,0.25)] transition hover:-translate-y-0.5 hover:bg-(--assistant-primary-hover) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--assistant-focus) focus-visible:ring-offset-2"
+          className={`group flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-(--assistant-primary) ${phone ? 'p-2.5' : 'px-4 py-3'} text-sm font-semibold text-white shadow-[0_10px_30px_rgba(22,70,66,0.25)] transition hover:-translate-y-0.5 hover:bg-(--assistant-primary-hover) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--assistant-focus) focus-visible:ring-offset-2`}
         >
           <Logo logoUrl={logoUrl} className="size-7 rounded-full" iconClassName="size-3.5" />
-          {t.askAi}
-          <ChevronRight className="size-4 text-(--assistant-focus) transition group-hover:translate-x-0.5 rtl:rotate-180 rtl:group-hover:-translate-x-0.5" />
+          {!phone && t.askAi}
+          {!phone && <ChevronRight className="size-4 text-(--assistant-focus) transition group-hover:translate-x-0.5 rtl:rotate-180 rtl:group-hover:-translate-x-0.5" />}
         </button>
       )}
     </div>
@@ -537,19 +637,22 @@ function ChatBubble({
   onOpenSuggestion,
   onSendContact,
   hostBridge,
+  onActionStart,
+  onActionEnd,
+  willShrink,
 }: {
   message: ChatMessage
   t: Messages
   onOpenSuggestion: (suggestion: OpportunitySuggestion) => void
   onSendContact: (action: ContactAction, draft: { subject: string; message: string }) => Promise<boolean>
   hostBridge?: HostBridge
-}) {
+} & ActionHooks) {
   const isAssistant = message.role === 'assistant'
   return (
     <div className={`flex gap-2.5 ${isAssistant ? '' : 'justify-end'}`}>
       {isAssistant && <div className="mt-1 flex size-7 shrink-0 items-center justify-center rounded-lg bg-(--assistant-primary) text-(--assistant-focus)"><Sparkles className="size-3.5" /></div>}
       <div className={`max-w-[86%] ${isAssistant ? '' : 'items-end'}`}>
-        <div className={`rounded-2xl px-3.5 py-3 text-sm leading-relaxed ${isAssistant ? 'rounded-ss-md border border-(--assistant-primary)/10 bg-white text-(--assistant-text)' : 'rounded-se-md bg-(--assistant-primary) text-white'}`}>
+        <div className={`rounded-2xl px-3.5 py-3 text-sm leading-relaxed ${message.intent === 'unclear' ? 'italic ' : ''}${isAssistant ? 'rounded-ss-md border border-(--assistant-primary)/10 bg-white text-(--assistant-text)' : 'rounded-se-md bg-(--assistant-primary) text-white'}`}>
           <FormattedContent content={message.content} />
         </div>
         {message.sources && message.sources.length > 0 && <SourceReferences t={t} sources={message.sources} />}
@@ -558,7 +661,16 @@ function ChatBubble({
         )}
         {message.actions?.map((action) => <ContactActionCard key={action.id} t={t} action={action} onSend={onSendContact} />)}
         {message.websiteActions?.map((action) => (
-          <WebsiteActionCard key={action.id} t={t} action={action} labels={message.targetLabels ?? {}} hostBridge={hostBridge} />
+          <WebsiteActionCard
+            key={action.id}
+            t={t}
+            action={action}
+            labels={message.targetLabels ?? {}}
+            hostBridge={hostBridge}
+            onActionStart={onActionStart}
+            onActionEnd={onActionEnd}
+            willShrink={willShrink}
+          />
         ))}
       </div>
     </div>
@@ -674,12 +786,15 @@ function WebsiteActionCard({
   action,
   labels,
   hostBridge,
+  onActionStart,
+  onActionEnd,
+  willShrink,
 }: {
   t: Messages
   action: WebsiteAction
   labels: Record<string, string>
   hostBridge?: HostBridge
-}) {
+} & ActionHooks) {
   const [status, setStatus] = useState<'confirm' | 'running' | 'done' | 'failed' | 'cancelled'>(
     action.confirm === 'none' ? 'running' : 'confirm',
   )
@@ -692,7 +807,10 @@ function WebsiteActionCard({
       if (started.current) return
       started.current = true
       setStatus('running')
+      const shrank = willShrink && !onlyCompose(action)
+      onActionStart(action)
       const result: ActionResult | null = hostBridge ? await hostBridge.run(action.token, confirmed) : null
+      onActionEnd(action, result?.ok === true, shrank)
       const outcome = result?.ok ? 'done' : stopping.current ? 'stopped' : failureKey(result)
       countOutcome(action, outcome)
       if (result?.ok) {
@@ -702,6 +820,8 @@ function WebsiteActionCard({
         setFailure(t.websiteAction.failures[outcome as Exclude<typeof outcome, 'done'>])
       }
     },
+    // The hooks are read when the run starts; a later change must not start it again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [action.token, hostBridge, t],
   )
 
@@ -781,7 +901,17 @@ function readableId(id: string): string {
 function describeStep(t: Messages, step: WebsiteActionStep, labels: Record<string, string>): string {
   const ops = t.websiteAction.ops
   const verb = step.op in ops ? ops[step.op as keyof typeof ops] : step.op
-  if (step.op === 'navigate') return `${verb}: ${step.page ?? ''}`
+  if (step.op === 'navigate') {
+    // e.g. "Open the page: opportunity (erasmus-mundus-2027)", so the visitor sees which one opens.
+    const params = step.params ? Object.values(step.params).filter(Boolean).join(', ') : ''
+    return `${verb}: ${step.page ?? ''}${params ? ` (${params})` : ''}`
+  }
+  if (step.op === 'compose') return `${verb}: “${typeof step.value === 'string' ? step.value : ''}”`
+  if (step.op === 'scroll') {
+    const where = step.target === 'page' || !step.target ? t.websiteAction.page : labels[step.target] || readableId(step.target)
+    const direction = typeof step.value === 'string' && step.value in t.websiteAction.scroll ? t.websiteAction.scroll[step.value as keyof Messages['websiteAction']['scroll']] : ''
+    return `${verb} ${where} ${direction}`.trim()
+  }
   const target = step.target ? labels[step.target] || readableId(step.target) : ''
   const value =
     step.value === undefined ? '' : typeof step.value === 'boolean' ? (step.value ? ' ✓' : ' ✗') : `: “${step.value}”`
@@ -920,8 +1050,12 @@ function TalkStatus({
   muted,
   onMute,
   onEnd,
+  audioBlocked,
+  onStartAudio,
 }: {
   t: Messages
+  audioBlocked: boolean
+  onStartAudio: () => void
   state: TalkState
   captions: LiveCaptions
   userSpeaking: boolean
@@ -961,6 +1095,12 @@ function TalkStatus({
           </button>
         </div>
       </div>
+      {audioBlocked && (
+        <button type="button" onClick={onStartAudio} className={`mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-(--assistant-accent) px-3 py-2 text-xs font-semibold text-white ${FOCUS_RING}`}>
+          <Volume2 className="size-4" />
+          {t.talk.tapToHear}
+        </button>
+      )}
       {(captions.agent || captions.user) && (
         <div className="mt-2 space-y-1 text-xs leading-relaxed">
           {captions.agent && captions.agent.text && (
@@ -976,4 +1116,50 @@ function TalkStatus({
       )}
     </div>
   )
+}
+
+interface ActionHooks {
+  /** A website action starts running on the page. */
+  onActionStart: (action: WebsiteAction) => void
+  /** It ended; `shrank`: the widget shrank to the bar for it (willShrink when it started). */
+  onActionEnd: (action: WebsiteAction, ok: boolean, shrank: boolean) => void
+  /** The widget shrinks to the bar while a (non-compose) action runs (phones). */
+  willShrink: boolean
+}
+
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(false)
+  useEffect(() => {
+    const list = window.matchMedia(query)
+    const update = () => setMatches(list.matches)
+    update()
+    list.addEventListener('change', update)
+    return () => list.removeEventListener('change', update)
+  }, [query])
+  return matches
+}
+
+/** A phone-sized screen (the device's, not the iframe's: the closed iframe is always small). */
+function usePhoneScreen(): boolean {
+  const [phone, setPhone] = useState(false)
+  useEffect(() => setPhone(Math.min(window.screen.width, window.screen.height) < 640), [])
+  return phone
+}
+
+/** The visual viewport's height and offset while `active` (it shrinks when the keyboard opens). */
+function useVisualViewport(active: boolean): { height: number; offsetTop: number } | null {
+  const [size, setSize] = useState<{ height: number; offsetTop: number } | null>(null)
+  useEffect(() => {
+    const viewport = window.visualViewport
+    if (!active || !viewport) return setSize(null)
+    const update = () => setSize({ height: Math.round(viewport.height), offsetTop: Math.round(viewport.offsetTop) })
+    update()
+    viewport.addEventListener('resize', update)
+    viewport.addEventListener('scroll', update)
+    return () => {
+      viewport.removeEventListener('resize', update)
+      viewport.removeEventListener('scroll', update)
+    }
+  }, [active])
+  return size
 }
